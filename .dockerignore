@@ -1,0 +1,8 @@
+target
+shots
+donnees
+documents
+historique
+import
+*.png
+.env

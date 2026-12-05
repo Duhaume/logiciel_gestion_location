@@ -1,0 +1,29 @@
+# HTTPS automatique (certificat Let's Encrypt) pour le domaine du fichier .env,
+# puis un premier identifiant / mot de passe avant même d'atteindre l'application.
+{$DOMAINE} {
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	basic_auth {
+		{$ACCES_UTILISATEUR} {$ACCES_MDP_HASH}
+	}
+
+	# Devis, factures et contrats créés : téléchargeables ici (lecture seule)
+	handle_path /fichiers/* {
+		root * /srv/documents
+		file_server browse
+	}
+
+	# L'application dans le navigateur (noVNC)
+	handle {
+		redir / /vnc.html?autoconnect=true&resize=scale&reconnect=true 302
+		reverse_proxy gestion-web:6080
+	}
+}

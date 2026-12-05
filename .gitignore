@@ -1,0 +1,27 @@
+# compilation
+/target/
+
+# captures et essais locaux
+/shots/
+
+# données et documents : jamais dans le dépôt (clients, factures, contrats…)
+/donnees/
+/documents/
+/historique/
+/import/
+*.sqlite
+*.sqlite-journal
+*.xlsm
+*.xlsx
+
+# vos modèles Word restent sur votre ordinateur (ils contiennent vos coordonnées)
+/modeles/*
+!/modeles/README.md
+
+# secrets
+.env
+
+# divers
+.DS_Store
+Thumbs.db
+~$*

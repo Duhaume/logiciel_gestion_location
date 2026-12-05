@@ -1,0 +1,25 @@
+# Gestion des locations — version bureau (fenêtre affichée sur l'écran de l'ordinateur : Linux ou Windows/WSLg)
+# Lancement :  docker compose up --build        (voir DOCKER.md)
+# Image prête à l'emploi publiée par GitHub : mettre IMAGE_BUREAU=ghcr.io/<compte>/logiciel_gestion_location:latest dans .env
+services:
+  gestion-location:
+    build: .
+    image: ${IMAGE_BUREAU:-logiciel_gestion_location:latest}
+    environment:
+      DISPLAY: ${DISPLAY:-:0}
+      WAYLAND_DISPLAY: ${WAYLAND_DISPLAY:-}
+      XDG_RUNTIME_DIR: /tmp/xdg-studio
+    volumes:
+      # écran de l'ordinateur (Linux, ou WSL2/WSLg sous Windows)
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      # base de données (gardée entre deux lancements — à sauvegarder)
+      - ./donnees:/data
+      # vos modèles Word : convention, facture d'acompte, facture (voir modeles/README.md)
+      - ${DOSSIER_MODELES:-./modeles}:/docs:ro
+      # devis, factures, conventions créés par l'application
+      - ./documents:/documents
+      # anciennes conventions / factures à reprendre (années précédentes)
+      - ${HISTORIQUE:-./historique}:/historique:ro
+      # dossier contenant « Logiciel 24-26.xlsm » pour l'import
+      - ${DOSSIER_EXCEL:-./import}:/import:ro
+    restart: "no"

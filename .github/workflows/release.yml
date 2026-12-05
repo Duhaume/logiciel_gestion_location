@@ -1,0 +1,63 @@
+# Publication d'une version : créer une étiquette « v1.2.0 » (git tag v1.2.0 && git push --tags)
+# → le programme Windows et Linux est joint à la page « Releases » du dépôt.
+name: Publication
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  construire:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            archive: logiciel_gestion_location-windows.zip
+          - os: ubuntu-latest
+            archive: logiciel_gestion_location-linux.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilation (release)
+        run: cargo build --release --locked
+      - name: Archive Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force paquet | Out-Null
+          Copy-Item target/release/logiciel_gestion_location.exe paquet/
+          Copy-Item README.md, SECURITE.md paquet/
+          Copy-Item -Recurse modeles paquet/
+          Compress-Archive -Path paquet/* -DestinationPath ${{ matrix.archive }}
+      - name: Archive Linux
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p paquet
+          cp target/release/logiciel_gestion_location README.md SECURITE.md paquet/
+          cp -r modeles paquet/
+          tar -czf ${{ matrix.archive }} -C paquet .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: ${{ matrix.archive }}
+
+  publier:
+    needs: construire
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: archives
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: archives/*
+          generate_release_notes: true

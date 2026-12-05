@@ -1,0 +1,30 @@
+[package]
+name = "logiciel_gestion_location"
+version = "1.0.0"
+edition = "2021"
+description = "Gestion des locations : devis, factures et contrats (remplace le classeur Logiciel 24-26)"
+readme = "README.md"
+
+[[bin]]
+name = "logiciel_gestion_location"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui_extras = { version = "0.31", features = ["datepicker"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+quick-xml = "0.37"
+printpdf = { version = "0.7", features = ["font_subsetting", "embedded_images"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+chrono = "0.4"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png"] }
+dirs = "5"
+argon2 = "0.5"
+password-hash = { version = "0.5", features = ["getrandom"] }
+
+[profile.release]
+opt-level = 2
+
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = "0.30"

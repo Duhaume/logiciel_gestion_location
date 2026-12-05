@@ -1,0 +1,43 @@
+# Gestion des locations — version « accès depuis un navigateur » (pour un serveur exposé sur internet).
+# L'application tourne dans un écran virtuel ; noVNC l'affiche dans le navigateur.
+# À utiliser avec docker-compose.web.yml : Caddy ajoute HTTPS et un premier mot de passe devant.
+# Voir SECURITE.md.
+
+FROM rust:1-bookworm AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY assets ./assets
+COPY src ./src
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+ARG LIBREOFFICE=1
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates libgl1 libegl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
+      libx11-6 libx11-xcb1 libxcursor1 libxrandr2 libxi6 fonts-dejavu-core \
+      xvfb x11vnc novnc python3-websockify procps \
+ && if [ "$LIBREOFFICE" = "1" ]; then apt-get install -y --no-install-recommends libreoffice-writer-nogui; fi \
+ && apt-get clean
+
+RUN useradd -m -u 1000 gestion \
+ && mkdir -p /data /docs /documents /historique /import \
+ && chown gestion:gestion /data /documents
+COPY --from=build /src/target/release/logiciel_gestion_location /usr/local/bin/logiciel_gestion_location
+COPY docker/demarrage-web.sh /usr/local/bin/demarrage-web.sh
+RUN chmod 755 /usr/local/bin/demarrage-web.sh
+
+ENV GESTION_LOCATION_DB=/data/gestion-location.sqlite \
+    GESTION_LOCATION_DOCS=/docs \
+    GESTION_LOCATION_SORTIE=/documents \
+    GESTION_LOCATION_HISTORIQUE=/historique \
+    GESTION_LOCATION_EXCEL="/import/Logiciel 24-26.xlsm" \
+    LIBGL_ALWAYS_SOFTWARE=1 \
+    HOME=/home/gestion \
+    DISPLAY=:1
+
+USER gestion
+VOLUME ["/data", "/documents"]
+# 6080 : noVNC (à ne jamais publier directement sur internet : passer par Caddy)
+EXPOSE 6080
+ENTRYPOINT ["/usr/local/bin/demarrage-web.sh"]

@@ -1,0 +1,293 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "studio 1 jour",
+      "group": "tarifs",
+      "value": 1200,
+      "unit": "EUR",
+      "source": "cell Tarifs!C3 via CréaDevis!D7"
+    },
+    {
+      "name": "studio 2 jours",
+      "group": "tarifs",
+      "value": 2200,
+      "unit": "EUR",
+      "source": "cell Tarifs!C4"
+    },
+    {
+      "name": "studio 3 jours",
+      "group": "tarifs",
+      "value": 3000,
+      "unit": "EUR",
+      "source": "cell Tarifs!C5"
+    },
+    {
+      "name": "studio 4 jours",
+      "group": "tarifs",
+      "value": 3600,
+      "unit": "EUR",
+      "source": "cell Tarifs!C6"
+    },
+    {
+      "name": "studio 5 jours",
+      "group": "tarifs",
+      "value": 4100,
+      "unit": "EUR",
+      "source": "cell Tarifs!C7"
+    },
+    {
+      "name": "studio 6 jours",
+      "group": "tarifs",
+      "value": 4500,
+      "unit": "EUR",
+      "source": "cell Tarifs!C8"
+    },
+    {
+      "name": "studio 7 jours",
+      "group": "tarifs",
+      "value": 4900,
+      "unit": "EUR",
+      "source": "cell Tarifs!C9"
+    },
+    {
+      "name": "studio code 8 (exception)",
+      "group": "tarifs",
+      "value": 6100,
+      "unit": "EUR",
+      "source": "cell Tarifs!C10"
+    },
+    {
+      "name": "studio soirée (code 9)",
+      "group": "tarifs",
+      "value": 900,
+      "unit": "EUR",
+      "source": "cell Tarifs!C11"
+    },
+    {
+      "name": "foyer 1 jour",
+      "group": "tarifs",
+      "value": 500,
+      "unit": "EUR",
+      "source": "cell Tarifs!F3"
+    },
+    {
+      "name": "foyer 2 jours",
+      "group": "tarifs",
+      "value": 900,
+      "unit": "EUR",
+      "source": "cell Tarifs!F4"
+    },
+    {
+      "name": "foyer 3 jours",
+      "group": "tarifs",
+      "value": 1300,
+      "unit": "EUR",
+      "source": "cell Tarifs!F5"
+    },
+    {
+      "name": "foyer 4 jours",
+      "group": "tarifs",
+      "value": 1800,
+      "unit": "EUR",
+      "source": "cell Tarifs!F6"
+    },
+    {
+      "name": "foyer 5 jours",
+      "group": "tarifs",
+      "value": 2000,
+      "unit": "EUR",
+      "source": "cell Tarifs!F7"
+    },
+    {
+      "name": "foyer code 7 (exception)",
+      "group": "tarifs",
+      "value": 720,
+      "unit": "EUR",
+      "source": "cell Tarifs!F9"
+    },
+    {
+      "name": "foyer soirée (code 9)",
+      "group": "tarifs",
+      "value": 400,
+      "unit": "EUR",
+      "source": "cell Tarifs!F8"
+    },
+    {
+      "name": "salle de réunion demi-journée",
+      "group": "tarifs",
+      "value": 125,
+      "unit": "EUR",
+      "source": "cell Tarifs!Q3"
+    },
+    {
+      "name": "salle de réunion 1 jour",
+      "group": "tarifs",
+      "value": 250,
+      "unit": "EUR",
+      "source": "cell Tarifs!Q4"
+    },
+    {
+      "name": "salle de réunion 6 jours",
+      "group": "tarifs",
+      "value": 1350,
+      "unit": "EUR",
+      "source": "cell Tarifs!Q9"
+    },
+    {
+      "name": "technicien (par unité)",
+      "group": "tarifs",
+      "value": 240,
+      "unit": "EUR",
+      "source": "cell Tarifs!I5..I7 via CréaDevis!D12, sheet4.xml offset 0x2695 (ev_84c785de)"
+    },
+    {
+      "name": "tapis de danse",
+      "group": "tarifs",
+      "value": 200,
+      "unit": "EUR",
+      "source": "cell Tarifs!I2 via CréaDevis!D11, sheet4.xml offset 0x2481 (ev_d39c01d4)"
+    },
+    {
+      "name": "piano",
+      "group": "tarifs",
+      "value": 600,
+      "unit": "EUR",
+      "source": "cell Tarifs!I3"
+    },
+    {
+      "name": "forfait répétition",
+      "group": "tarifs",
+      "value": 120,
+      "unit": "EUR/h",
+      "source": "cell Tarifs!I9"
+    },
+    {
+      "name": "chambre",
+      "group": "tarifs",
+      "value": 70,
+      "unit": "EUR/nuit",
+      "source": "cell Tarifs!T2, CréaDevis!V68"
+    },
+    {
+      "name": "surtaxe par unité",
+      "group": "calcul",
+      "value": 100,
+      "unit": "EUR",
+      "source": "formula CréaDevis!D9 = C9*100, sheet4.xml offset 0x1fb7 (ev_5582da85)"
+    },
+    {
+      "name": "remise par unité",
+      "group": "calcul",
+      "value": 100,
+      "unit": "EUR",
+      "source": "formula CréaDevis!D13 = C13*100, sheet4.xml offset 0x289d (ev_2f27930f)"
+    },
+    {
+      "name": "total forfait",
+      "group": "calcul",
+      "value": "SUM(lignes) - remise",
+      "source": "formula CréaDevis!D19, sheet4.xml offset 0x368f (ev_475d667d)"
+    },
+    {
+      "name": "acompte",
+      "group": "calcul",
+      "value": 25,
+      "unit": "%",
+      "source": "formula Suivi_Devis!I = MID(Code,25,5)/4, sheet5.xml offset 0x19b2 (ev_385f1ce2)"
+    },
+    {
+      "name": "acompte non remboursable",
+      "group": "conditions",
+      "value": true,
+      "source": "text CréaDevis!T32"
+    },
+    {
+      "name": "validité du devis",
+      "group": "conditions",
+      "value": 3,
+      "unit": "mois",
+      "source": "text CréaDevis!T30"
+    },
+    {
+      "name": "délai de relance / paiement",
+      "group": "conditions",
+      "value": 30,
+      "unit": "jours",
+      "source": "formula Suivi_Devis!BA = J+30"
+    },
+    {
+      "name": "format numéro de devis",
+      "group": "numérotation",
+      "value": "SMJB-{version}-{date série Excel}-{client}",
+      "source": "formula CréaDevis!B1, sheet4.xml offset 0xafa (ev_cca1c0bf)"
+    },
+    {
+      "name": "premier numéro client",
+      "group": "numérotation",
+      "value": 10,
+      "source": "Dossier_Client!A2 ; VBA UserForm2.CommandButton2_Click"
+    },
+    {
+      "name": "format numéro de facture",
+      "group": "numérotation",
+      "value": "AAAA + 6 chiffres",
+      "source": "values Suivi_Devis!L (ex. 2024000009)",
+      "estimated": true
+    },
+    {
+      "name": "jours par devis (original)",
+      "group": "dates",
+      "value": 7,
+      "source": "CréaDevis!G1:G7 ; VBA UserForm2 CheckBox1-6"
+    },
+    {
+      "name": "répétitions par devis (original)",
+      "group": "dates",
+      "value": 3,
+      "source": "CréaDevis!G9:G11 ; VBA UserForm2 CheckBox7-9"
+    },
+    {
+      "name": "date vide (sentinelle)",
+      "group": "dates",
+      "value": 10000,
+      "source": "VBA UserForm2.CommandButton1_Click"
+    },
+    {
+      "name": "exercice = année du 1er jour",
+      "group": "recettes",
+      "value": true,
+      "source": "VBA Module3.Suivi_loc, vbaProject.bin offset 0x28199 (ev_aa37b6d2)"
+    },
+    {
+      "name": "recettes = devis acceptés",
+      "group": "recettes",
+      "value": true,
+      "source": "VBA Module3.Suivi_loc AutoFilter Field 7 = 1"
+    },
+    {
+      "name": "champs du contrat Word",
+      "group": "contrat",
+      "value": "Nb_Devis, Date_Convention, Associationent, Contact",
+      "source": "VBA Module5 -> SavePubliAsPDFconvplusfact, vbaProject.bin offset 0x31608 (ev_8445f9ad); MERGEFIELD du modèle CONVENTION DE MISE A DISPOSITION A TITRE TEMPORAIRE.docx"
+    },
+    {
+      "name": "labels de charges",
+      "group": "charges",
+      "value": "Ménage, Entretien, Matériel, Salaire, Autre",
+      "source": "DataCharges!K2:K6 ; VBA UserForm3"
+    },
+    {
+      "name": "mise en page facture",
+      "group": "factures",
+      "value": "bilingue FR/DE, acompte/solde/totale",
+      "estimated": true
+    },
+    {
+      "name": "codes d'exception (studio 8, foyer 7, réunion 7 et 9)",
+      "group": "tarifs",
+      "value": "Exception",
+      "source": "confirmé par la personne : exceptions, à ignorer"
+    }
+  ]
+}
