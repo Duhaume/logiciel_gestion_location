@@ -1,4 +1,4 @@
-//! Onglet Mailing : écrire pour un devis, envoi groupé à plusieurs clients (chacun dans sa langue),
+//! Onglet Mails : écrire pour un devis, envoi groupé à plusieurs clients (chacun dans sa langue),
 //! journal des envois, modèles de mail (français, allemand, anglais).
 
 use super::lots::Lot;
@@ -16,7 +16,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 fn charge(etat: &App, c: &Connecte) -> Result<Donnees, Response> {
-    etat.db(Some(c.role()), |db| Donnees::charge(db)).map_err(|e| super::erreur(etat, c, "mailing", &e))
+    etat.db(Some(c.role()), |db| Donnees::charge(db)).map_err(|e| super::erreur(etat, c, "mails", &e))
 }
 
 fn nom_langue(code: &str) -> &'static str {
@@ -32,7 +32,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
     };
     let modeles = match etat.db(Some(c.role()), |db| db.modeles_mail()) {
         Ok(v) => v,
-        Err(e) => return super::erreur(&etat, &c, "mailing", &e),
+        Err(e) => return super::erreur(&etat, &c, "mails", &e),
     };
     let ecrire = c.peut_ecrire();
     let mut devis: Vec<_> = d.devis.iter().filter(|x| x.statut != "annule" && x.statut != "refuse").collect();
@@ -41,10 +41,10 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
     page(
         &etat,
         &c,
-        "mailing",
-        "Mailing",
+        "mails",
+        "Mails",
         html! {
-            (titre("Mailing", "Mails aux clients : pour un devis (devis, convention, factures en pièces jointes) ou envoi groupé."))
+            (titre("Mails", "Mails aux clients : pour un devis (devis, convention, factures en pièces jointes) ou envoi groupé."))
             @if r.adresse.is_empty() {
                 div.flash.avertissement { "L'adresse d'envoi n'est pas encore réglée : "
                     @if c.role() == crate::comptes::Role::Admin { a href="/parametres#mail" { "Paramètres → Envoi des mails" } } @else { "demandez-le à un administrateur" } "." }
@@ -54,7 +54,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                     div.carte {
                         h3 { "Écrire pour un devis" }
                         p.gris { "Le mail part dans la langue du client, avec le devis, la convention et les factures à joindre." }
-                        form.barre method="get" action="/mailing/devis" {
+                        form.barre method="get" action="/mails/devis" {
                             select name="devis" required {
                                 option value="" { "Choisir un devis…" }
                                 @for x in &devis {
@@ -71,7 +71,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                     div.carte {
                         h3 { "Envoi groupé" }
                         p.gris { "Un même message à plusieurs clients, personnalisé pour chacun ({Contact}, {Asso}) et dans sa langue." }
-                        a.bouton.principal href="/mailing/groupe" { "Préparer un envoi groupé" }
+                        a.bouton.principal href="/mails/groupe" { "Préparer un envoi groupé" }
                     }
                 }
                 (etat_groupe(&etat))
@@ -93,7 +93,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                 }
             }
             @if ecrire {
-                form.carte method="post" action="/mailing/modeles" {
+                form.carte method="post" action="/mails/modeles" {
                     h3 { "Nouveau modèle" }
                     input type="hidden" name="id" value="0";
                     div.grille3 {
@@ -112,7 +112,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
 
 fn carte_modele(m: &ModeleMail, ecrire: bool) -> Markup {
     html! {
-        form.carte method="post" action="/mailing/modeles" {
+        form.carte method="post" action="/mails/modeles" {
             input type="hidden" name="id" value=(m.id);
             input type="hidden" name="langue" value=(m.langue);
             div.grille2 {
@@ -128,7 +128,7 @@ fn carte_modele(m: &ModeleMail, ecrire: bool) -> Markup {
             }
         }
         @if ecrire && m.cle.is_empty() {
-            (bouton_post(&format!("/mailing/modeles/{}/supprimer", m.id), "Supprimer ce modèle", "petit danger", Some(&format!("Supprimer le modèle « {} » ?", m.nom))))
+            (bouton_post(&format!("/mails/modeles/{}/supprimer", m.id), "Supprimer ce modèle", "petit danger", Some(&format!("Supprimer le modèle « {} » ?", m.nom))))
         }
     }
 }
@@ -159,7 +159,7 @@ pub async fn enregistre_modele(State(etat): State<App>, c: Connecte, Form(f): Fo
         Ok(_) => etat.flash(&c.token, format!("Modèle « {} » enregistré.", m.nom.trim()), false),
         Err(e) => etat.flash(&c.token, e, true),
     }
-    Redirect::to("/mailing#modeles").into_response()
+    Redirect::to("/mails#modeles").into_response()
 }
 
 pub async fn supprime_modele(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {
@@ -167,7 +167,7 @@ pub async fn supprime_modele(State(etat): State<App>, c: Connecte, Path(id): Pat
         Ok(()) => etat.flash(&c.token, "Modèle supprimé.", false),
         Err(e) => etat.flash(&c.token, e, true),
     }
-    Redirect::to("/mailing#modeles").into_response()
+    Redirect::to("/mails#modeles").into_response()
 }
 
 // ================================================================== envoi groupé
@@ -204,7 +204,7 @@ fn modele_groupe<'a>(modeles: &'a [ModeleMail], langue: &str) -> Option<&'a Mode
 
 pub async fn groupe(State(etat): State<App>, c: Connecte, Query(f): Query<Filtres>) -> Response {
     if !c.peut_ecrire() {
-        return super::erreur(&etat, &c, "mailing", "Votre compte est en consultation seule : envoi impossible.");
+        return super::erreur(&etat, &c, "mails", "Votre compte est en consultation seule : envoi impossible.");
     }
     let d = match charge(&etat, &c) {
         Ok(d) => d,
@@ -220,12 +220,12 @@ pub async fn groupe(State(etat): State<App>, c: Connecte, Query(f): Query<Filtre
     page(
         &etat,
         &c,
-        "mailing",
+        "mails",
         "Envoi groupé",
         html! {
-            p { a href="/mailing" { "← Mailing" } }
+            p { a href="/mails" { "← Mails" } }
             (titre("Envoi groupé", "Chaque client reçoit son propre mail, dans sa langue ; les adresses ne sont pas visibles des autres."))
-            form.barre method="get" action="/mailing/groupe" {
+            form.barre method="get" action="/mails/groupe" {
                 select name="langue" onchange="this.form.submit()" {
                     option value="" selected[langue.is_empty()] { "Toutes les langues" }
                     @for (k, l) in LANGUES { option value=(k) selected[langue == k] { (l) } }
@@ -237,7 +237,7 @@ pub async fn groupe(State(etat): State<App>, c: Connecte, Query(f): Query<Filtre
                 }
                 noscript { button type="submit" { "Filtrer" } }
             }
-            form #groupe method="post" action="/mailing/groupe" {
+            form #groupe method="post" action="/mails/groupe" {
                 div.carte {
                     p.gris {
                         (liste.iter().filter(|k| !k.email.trim().is_empty()).count()) " client(s) avec email · "
@@ -339,7 +339,7 @@ fn valeurs_generales(d: &Donnees, r: &Reglages, langue: &str) -> BTreeMap<String
 
 pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, axum_extra::extract::Form(f): axum_extra::extract::Form<FormGroupe>) -> Response {
     if !c.peut_ecrire() {
-        return super::erreur(&etat, &c, "mailing", "Votre compte est en consultation seule : envoi impossible.");
+        return super::erreur(&etat, &c, "mails", "Votre compte est en consultation seule : envoi impossible.");
     }
     let d = match charge(&etat, &c) {
         Ok(d) => d,
@@ -356,7 +356,7 @@ pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, axum_extra::ext
     };
     if let Some(e) = erreur {
         etat.flash(&c.token, e, true);
-        return Redirect::to("/mailing/groupe").into_response();
+        return Redirect::to("/mails/groupe").into_response();
     }
     let par = if c.user.nom.is_empty() { c.user.login.clone() } else { c.user.nom.clone() };
 
@@ -376,7 +376,7 @@ pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, axum_extra::ext
                 Ok(m) => m,
                 Err(e) => {
                     etat.flash(&c.token, e, true);
-                    return Redirect::to("/mailing/groupe").into_response();
+                    return Redirect::to("/mails/groupe").into_response();
                 }
             };
             let bcc = dest.iter().map(|k| k.email.trim().to_string()).collect::<Vec<_>>().join(", ");
@@ -427,13 +427,13 @@ pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, axum_extra::ext
         if g.as_ref().map(|l| !l.fini).unwrap_or(false) {
             drop(g);
             etat.flash(&c.token, "Un envoi groupé est déjà en cours.", true);
-            return Redirect::to("/mailing").into_response();
+            return Redirect::to("/mails").into_response();
         }
         *g = Some(Lot { par: par.clone(), total: clients.len(), fait: 0, journal: vec![], arret: false, fini: false });
     }
     let (e2, role) = (etat.clone(), c.role());
     tokio::task::spawn_blocking(move || envoie_un_par_un(&e2, role, &d, &r, &clients, &f, &par));
-    Redirect::to("/mailing").into_response()
+    Redirect::to("/mails").into_response()
 }
 
 fn envoie_un_par_un(etat: &App, role: crate::comptes::Role, d: &Donnees, r: &Reglages, clients: &[Client], f: &FormGroupe, par: &str) {
@@ -503,13 +503,13 @@ fn etat_groupe(etat: &App) -> Markup {
     let ok = l.journal.iter().filter(|j| j.2).count();
     let ko = l.journal.len() - ok;
     html! {
-        div #groupe-etat.carte hx-get=[(!l.fini).then_some("/mailing/groupe/etat")] hx-trigger=[(!l.fini).then_some("every 1s")] hx-swap="outerHTML" {
+        div #groupe-etat.carte hx-get=[(!l.fini).then_some("/mails/groupe/etat")] hx-trigger=[(!l.fini).then_some("every 1s")] hx-swap="outerHTML" {
             h3 { @if l.fini { "Envoi groupé terminé" } @else { "Envoi groupé en cours…" } span.gris { " " (l.fait) " / " (l.total) " · lancé par " (l.par) } }
             progress max=(l.total.max(1)) value=(l.fait) {}
             @if l.fini {
                 p class=(if ko > 0 { "orange" } else { "vert" }) { @if l.arret { "Arrêté. " } (ok) " mail(s) envoyé(s), " (ko) " en échec." }
             } @else {
-                form.en-ligne method="post" action="/mailing/groupe/arreter" { button.petit.danger type="submit" { "Arrêter" } }
+                form.en-ligne method="post" action="/mails/groupe/arreter" { button.petit.danger type="submit" { "Arrêter" } }
             }
             ul.journal {
                 @for (_, nom, ok, m) in l.journal.iter().rev() {
@@ -528,5 +528,5 @@ pub async fn arrete(State(etat): State<App>, _c: Connecte) -> Response {
     if let Some(l) = etat.mailing.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         l.arret = true;
     }
-    Redirect::to("/mailing").into_response()
+    Redirect::to("/mails").into_response()
 }

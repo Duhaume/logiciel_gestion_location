@@ -150,14 +150,14 @@ pub fn routes(etat: App) -> Router {
         .route("/parametres/import", post(reglages::importe))
         .route("/parametres/historique", post(reglages::historique))
         .route("/devis/{id}/mail", get(mails::redige).post(mails::envoie))
-        .route("/mails", get(|| async { Redirect::permanent("/mailing") }))
-        .route("/mailing", get(mailing::ecran))
-        .route("/mailing/devis", get(mailing::vers_devis))
-        .route("/mailing/modeles", post(mailing::enregistre_modele))
-        .route("/mailing/modeles/{id}/supprimer", post(mailing::supprime_modele))
-        .route("/mailing/groupe", get(mailing::groupe).post(mailing::envoie_groupe))
-        .route("/mailing/groupe/etat", get(mailing::etat))
-        .route("/mailing/groupe/arreter", post(mailing::arrete))
+        .route("/mails", get(mailing::ecran))
+        .route("/mailing", get(|| async { Redirect::permanent("/mails") }))
+        .route("/mails/devis", get(mailing::vers_devis))
+        .route("/mails/modeles", post(mailing::enregistre_modele))
+        .route("/mails/modeles/{id}/supprimer", post(mailing::supprime_modele))
+        .route("/mails/groupe", get(mailing::groupe).post(mailing::envoie_groupe))
+        .route("/mails/groupe/etat", get(mailing::etat))
+        .route("/mails/groupe/arreter", post(mailing::arrete))
         .route("/parametres/mail", post(mails::enregistre_reglages))
         .route("/parametres/mail/essai", post(mails::essai))
         .route("/mise-en-page", get(mise_en_page::ecran).post(mise_en_page::enregistre))
@@ -250,7 +250,7 @@ const PAGES: [(&str, &str, &str, bool); 14] = [
     ("devis", "Devis", "/devis", true),
     ("factures", "Factures", "/factures", true),
     ("contrats", "Contrats", "/contrats", true),
-    ("mailing", "Mailing", "/mailing", true),
+    ("mails", "Mails", "/mails", true),
     ("lots", "Créer en lot", "/lots", true),
     ("recettes", "Recettes par année", "/recettes", true),
     ("charges", "Charges", "/charges", true),
@@ -1091,7 +1091,7 @@ mod tests_mails {
         assert!(t.contains("Adresse invalide : pas-une-adresse"));
 
         // page Mails : journal et modèles
-        let t = texte(r.clone().oneshot(Request::get("/mailing").header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap()).await;
+        let t = texte(r.clone().oneshot(Request::get("/mails").header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap()).await;
         assert!(t.contains("Relance de paiement") && t.contains("Zahlungserinnerung") && t.contains("Payment reminder") && t.contains("préparé (.eml)") && t.contains("envoyé"));
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1153,10 +1153,10 @@ mod tests_mailing {
         assert!(t.contains("Dear Lukas Berger"));
 
         // envoi groupé à trois clients : chacun dans sa langue (l'allemand est vide : repli sur le français)
-        let t = texte(r.clone().oneshot(get("/mailing/groupe?langue=")).await.unwrap()).await;
+        let t = texte(r.clone().oneshot(get("/mails/groupe?langue=")).await.unwrap()).await;
         assert!(t.contains("Envoi groupé") && t.contains("chor@aurore.example"));
         let corps = "client=10&client=11&client=14&objet_fr=Nouvelle+saison+%E2%80%94+{Asso}&corps_fr=Bonjour+{Contact}&objet_de=&corps_de=&objet_en=New+season&corps_en=Dear+{Contact}&action=envoyer";
-        let rep = r.clone().oneshot(post("/mailing/groupe", corps)).await.unwrap();
+        let rep = r.clone().oneshot(post("/mails/groupe", corps)).await.unwrap();
         assert_eq!(rep.status(), StatusCode::SEE_OTHER);
         let mut messages = vec![];
         for _ in 0..3 {
@@ -1178,7 +1178,7 @@ mod tests_mailing {
 
         // version .eml : une archive avec un fichier par langue, clients en copie cachée
         let corps = "client=10&client=11&client=14&objet_fr=Info&corps_fr=Bonjour+{Contact}&objet_en=Info&corps_en=Dear+{Contact}&action=eml";
-        let rep = r.clone().oneshot(post("/mailing/groupe", corps)).await.unwrap();
+        let rep = r.clone().oneshot(post("/mails/groupe", corps)).await.unwrap();
         assert_eq!(rep.headers().get(header::CONTENT_TYPE).unwrap(), "application/zip");
         let octets = rep.into_body().collect().await.unwrap().to_bytes();
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(octets.to_vec())).unwrap();

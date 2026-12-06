@@ -88,7 +88,7 @@ fn ecran_mail(etat: &App, c: &Connecte, d: &Donnees, x: &Devis, modeles: &[Model
                 }
                 @if let Some(f) = s.facture { input type="hidden" name="facture" value=(f); }
                 noscript { button type="submit" { "Choisir" } }
-                a.petit href="/mailing#modeles" { "Modifier les modèles" }
+                a.petit href="/mails#modeles" { "Modifier les modèles" }
             }
             form.carte.mail method="post" action={ "/devis/" (x.id) "/mail" } {
                 input type="hidden" name="modele" value=(s.modele);
