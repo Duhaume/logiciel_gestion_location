@@ -221,3 +221,13 @@ table + .deux-colonnes, table + .carte { margin-top: 14px; }
 .apercu iframe { width: 100%; height: calc(100vh - 110px); min-height: 520px; border: 1px solid var(--bord); border-radius: 6px; background: #f0f0f0; }
 @media (max-width: 1100px) { .editeur { grid-template-columns: 1fr; } .apercu { position: static; } }
 form.mail .grille-form > input { max-width: none; }
+
+/* ---------- mailing */
+span.langue { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .03em; padding: 1px 5px; border-radius: 4px;
+  background: var(--accent-clair); color: var(--accent); vertical-align: 1px; }
+.colonnes-clients { columns: 2 340px; column-gap: 24px; }
+.colonnes-clients label.case { break-inside: avoid; margin: 3px 0; }
+.colonnes-clients label.gris { color: #aaa; }
+details.langue-modeles > summary, details.carte > summary { cursor: pointer; margin: 6px 0 10px; }
+details.carte[open] > summary { margin-bottom: 12px; }
+h3.en-ligne { display: inline; }

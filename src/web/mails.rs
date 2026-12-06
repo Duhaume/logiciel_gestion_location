@@ -1,7 +1,7 @@
 //! Mails : rédaction depuis un devis (modèle, repères, pièces jointes), envoi SMTP ou fichier .eml,
 //! journal des envois, modèles de mail, réglages d'envoi.
 
-use super::{bouton_post, non_trouve, page, titre, App, Connecte};
+use super::{non_trouve, page, titre, App, Connecte};
 use crate::comptes::Role;
 use crate::db::Devis;
 use crate::mails::{self, Brouillon, Envoi, ModeleMail, Reglages, CLES_MAIL, CLE_MDP};
@@ -42,6 +42,7 @@ fn pieces_par_defaut(d: &Donnees, x: &Devis, cle: &str, facture: Option<i64>) ->
 }
 
 struct Saisie {
+    langue: String,
     modele: i64,
     facture: Option<i64>,
     a: String,
@@ -75,16 +76,23 @@ fn ecran_mail(etat: &App, c: &Connecte, d: &Donnees, x: &Devis, modeles: &[Model
                 div.flash.avertissement { "Ce client n'a pas d'adresse email dans son dossier : indiquez-la ci-dessous ou " a href={ "/clients/" (x.client_id) } { "complétez sa fiche" } "." }
             }
             form.barre method="get" action={ "/devis/" (x.id) "/mail" } {
+                span { "Langue :" }
+                @for (code, libelle) in crate::db::LANGUES {
+                    label.case { input type="radio" name="langue" value=(code) checked[s.langue == code] onchange="this.form.modele.value='';this.form.submit()"; (libelle) }
+                }
+                @if client.map(|k| k.langue() == s.langue).unwrap_or(false) { span.gris { "(langue du client)" } }
                 label.en-ligne for="modele" { "Modèle :" }
                 select #modele name="modele" onchange="this.form.submit()" {
-                    @for m in modeles { option value=(m.id) selected[m.id == s.modele] { (m.nom) } }
+                    option value="" { "—" }
+                    @for m in modeles.iter().filter(|m| m.langue == s.langue && m.cle != "groupe") { option value=(m.id) selected[m.id == s.modele] { (m.nom) } }
                 }
                 @if let Some(f) = s.facture { input type="hidden" name="facture" value=(f); }
                 noscript { button type="submit" { "Choisir" } }
-                a.petit href="/mails#modeles" { "Modifier les modèles" }
+                a.petit href="/mailing#modeles" { "Modifier les modèles" }
             }
             form.carte.mail method="post" action={ "/devis/" (x.id) "/mail" } {
                 input type="hidden" name="modele" value=(s.modele);
+                input type="hidden" name="langue" value=(s.langue);
                 div.grille-form {
                     label for="a" { "À" }
                     input #a name="a" value=(s.a) placeholder="client@exemple.org" required;
@@ -117,7 +125,7 @@ fn ecran_mail(etat: &App, c: &Connecte, d: &Donnees, x: &Devis, modeles: &[Model
 }
 
 /// Journal des envois (d'un devis, ou de tous).
-fn journal(d: &Donnees, envois: &[Envoi], avec_devis: bool) -> Markup {
+pub fn journal(d: &Donnees, envois: &[Envoi], avec_devis: bool) -> Markup {
     html! {
         @if !envois.is_empty() {
             h2 { "Mails envoyés" }
@@ -128,7 +136,7 @@ fn journal(d: &Donnees, envois: &[Envoi], avec_devis: bool) -> Markup {
                         tr id={ "mail-" (e.id) } {
                             td.mono { (e.quand) }
                             @if avec_devis {
-                                td { @if let Some(x) = e.devis_id.and_then(|i| d.devis_by_id(i)) { a.mono href={ "/devis/" (x.id) } { (x.numero) } } }
+                                td { @if let Some(x) = e.devis_id.and_then(|i| d.devis_by_id(i)) { a.mono href={ "/devis/" (x.id) } { (x.numero) } } @else { span.gris { "groupé" } } }
                             }
                             td { (e.destinataires) @if !e.copie.is_empty() { br; small.gris { "cc " (e.copie) } } }
                             td { (e.objet) }
@@ -147,6 +155,7 @@ fn journal(d: &Donnees, envois: &[Envoi], avec_devis: bool) -> Markup {
 pub struct Choix {
     modele: Option<String>,
     facture: Option<i64>,
+    langue: Option<String>,
 }
 
 pub async fn redige(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Query(q): Query<Choix>) -> Response {
@@ -170,16 +179,24 @@ pub async fn redige(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Q
     } else {
         "devis"
     };
-    let voulu = q.modele.clone().unwrap_or_else(|| auto.into());
-    let m = modeles
-        .iter()
-        .find(|m| m.id.to_string() == voulu || m.cle == voulu)
-        .or_else(|| modeles.first())
+    // langue : demandée, sinon celle du dossier client
+    let langue = mails::langue_valide(q.langue.as_deref().unwrap_or_else(|| d.client(x.client_id).map(|k| k.langue()).unwrap_or("fr"))).to_string();
+    let voulu = q.modele.clone().filter(|m| !m.is_empty()).unwrap_or_else(|| auto.into());
+    let dans_langue = |m: &&ModeleMail| m.langue == langue;
+    let choisi = modeles.iter().find(|m| m.id.to_string() == voulu);
+    // un modèle d'une autre langue : sa version dans la langue choisie, s'il en a une
+    let m = choisi
+        .filter(dans_langue)
+        .or_else(|| choisi.and_then(|c| modeles.iter().filter(dans_langue).find(|m| !c.cle.is_empty() && m.cle == c.cle)))
+        .or_else(|| modeles.iter().filter(dans_langue).find(|m| m.cle == voulu))
+        .or_else(|| modeles.iter().filter(dans_langue).find(|m| m.cle == auto))
+        .or_else(|| modeles.iter().filter(dans_langue).find(|m| m.cle != "groupe"))
         .cloned()
         .unwrap_or_default();
     let r = Reglages::depuis(&d.params);
     let v = mails::valeurs(&d, x, q.facture, &r);
     let s = Saisie {
+        langue,
         modele: m.id,
         facture: q.facture,
         a: d.client(x.client_id).map(|k| k.email.clone()).unwrap_or_default(),
@@ -193,6 +210,8 @@ pub async fn redige(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Q
 
 #[derive(Deserialize, Default)]
 pub struct FormMail {
+    #[serde(default)]
+    langue: String,
     #[serde(default)]
     modele: i64,
     #[serde(default)]
@@ -292,7 +311,7 @@ pub async fn envoie(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, a
             };
             let modeles = etat.db(None, |db| db.modeles_mail()).unwrap_or_default();
             let envois = etat.db(None, |db| db.envois(Some(id))).unwrap_or_default();
-            let s = Saisie { modele: f.modele, facture: None, a: f.a, cc: f.cc, objet: f.objet, corps: f.corps, pieces: f.piece };
+            let s = Saisie { langue: mails::langue_valide(&f.langue).to_string(), modele: f.modele, facture: None, a: f.a, cc: f.cc, objet: f.objet, corps: f.corps, pieces: f.piece };
             ecran_mail(&etat, &c, &d, &x, &modeles, &s, &envois, Some(&e)).into_response()
         }
     }
@@ -300,94 +319,6 @@ pub async fn envoie(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, a
 
 fn d_client_nom(etat: &App, id: i64) -> String {
     etat.db(None, |db| db.clients().ok().and_then(|v| v.into_iter().find(|k| k.id == id)).map(|k| k.nom).unwrap_or_default())
-}
-
-// ================================================================== page Mails : journal + modèles
-
-pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
-    let d = match charge(&etat, &c) {
-        Ok(d) => d,
-        Err(r) => return r,
-    };
-    let (modeles, envois) = match etat.db(Some(c.role()), |db| -> Result<_, String> { Ok((db.modeles_mail()?, db.envois(None)?)) }) {
-        Ok(v) => v,
-        Err(e) => return super::erreur(&etat, &c, "mails", &e),
-    };
-    let ecrire = c.peut_ecrire();
-    page(
-        &etat,
-        &c,
-        "mails",
-        "Mails",
-        html! {
-            (titre("Mails", "Les mails s'écrivent depuis la fiche d'un devis (bouton « Envoyer par mail »). Ici : le journal des envois et les modèles."))
-            @if envois.is_empty() { p.gris { "Aucun mail envoyé pour l'instant." } }
-            (journal(&d, &envois, true))
-            h2 #modeles { "Modèles de mail" }
-            p.aide {
-                "Repères remplacés à l'envoi : {Contact}, {Asso}, {Nb_Devis}, {Lieu}, {Platz}, {Dates}, {Dates_DE}, {Prix}, {Acompte}, {Reste_a_payer}, "
-                "{Validite}, {Numero_Facture}, {Montant_Facture}, {Echeance}, {Echeance_DE}, {Motif}, {Etablissement}, {Signature}… (les mêmes que ceux des conventions)."
-            }
-            @for m in &modeles {
-                form.carte method="post" action="/mails/modeles" {
-                    input type="hidden" name="id" value=(m.id);
-                    div.grille2 {
-                        label { "Nom du modèle" input name="nom" value=(m.nom) required disabled[!ecrire]; }
-                        label { "Objet" input name="objet" value=(m.objet) required disabled[!ecrire]; }
-                    }
-                    label { "Message" textarea name="corps" rows="8" disabled[!ecrire] { (m.corps) } }
-                    @if ecrire {
-                        div.actions {
-                            button.principal type="submit" { "Enregistrer" }
-                            @if !m.cle.is_empty() { span.gris { "modèle proposé automatiquement (" (m.cle) ")" } }
-                        }
-                    }
-                }
-                @if ecrire && m.cle.is_empty() {
-                    (bouton_post(&format!("/mails/modeles/{}/supprimer", m.id), "Supprimer ce modèle", "petit danger", Some(&format!("Supprimer le modèle « {} » ?", m.nom))))
-                }
-            }
-            @if ecrire {
-                form.carte method="post" action="/mails/modeles" {
-                    h3 { "Nouveau modèle" }
-                    input type="hidden" name="id" value="0";
-                    div.grille2 {
-                        label { "Nom du modèle" input name="nom" required placeholder="ex. Rappel des horaires"; }
-                        label { "Objet" input name="objet" required placeholder="ex. Votre venue le {Date_J1}"; }
-                    }
-                    label { "Message" textarea name="corps" rows="6" { "Bonjour {Contact},\n\n\n\n{Signature}" } }
-                    button.principal type="submit" { "Ajouter le modèle" }
-                }
-            }
-        },
-    )
-    .into_response()
-}
-
-#[derive(Deserialize)]
-pub struct FormModele {
-    id: i64,
-    nom: String,
-    objet: String,
-    #[serde(default)]
-    corps: String,
-}
-
-pub async fn enregistre_modele(State(etat): State<App>, c: Connecte, Form(f): Form<FormModele>) -> Response {
-    let m = ModeleMail { id: f.id, cle: String::new(), nom: f.nom, objet: f.objet, corps: f.corps.replace("\r\n", "\n") };
-    match etat.db(Some(c.role()), |db| db.save_modele_mail(&m)) {
-        Ok(_) => etat.flash(&c.token, format!("Modèle « {} » enregistré.", m.nom.trim()), false),
-        Err(e) => etat.flash(&c.token, e, true),
-    }
-    Redirect::to("/mails#modeles").into_response()
-}
-
-pub async fn supprime_modele(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {
-    match etat.db(Some(c.role()), |db| db.delete_modele_mail(id)) {
-        Ok(()) => etat.flash(&c.token, "Modèle supprimé.", false),
-        Err(e) => etat.flash(&c.token, e, true),
-    }
-    Redirect::to("/mails#modeles").into_response()
 }
 
 // ================================================================== réglages (Paramètres)

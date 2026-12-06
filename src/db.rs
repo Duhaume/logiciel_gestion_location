@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS clients (
     code_postal TEXT NOT NULL DEFAULT '',
     ville       TEXT NOT NULL DEFAULT '',
     pays        TEXT NOT NULL DEFAULT '',
-    notes       TEXT NOT NULL DEFAULT ''
+    notes       TEXT NOT NULL DEFAULT '',
+    langue      TEXT NOT NULL DEFAULT 'fr'
 );
 CREATE TABLE IF NOT EXISTS motifs (
     code       INTEGER PRIMARY KEY,
@@ -140,9 +141,22 @@ pub struct Client {
     pub ville: String,
     pub pays: String,
     pub notes: String,
+    /// Langue des mails : « fr », « de » ou « en » (vide = inchangée à l'enregistrement, « fr » pour un nouveau client).
+    pub langue: String,
 }
 
+pub const LANGUES: [(&str, &str); 3] = [("fr", "Français"), ("de", "Deutsch"), ("en", "English")];
+
 impl Client {
+    /// Langue des mails, toujours l'une de LANGUES.
+    pub fn langue(&self) -> &str {
+        match self.langue.as_str() {
+            "de" => "de",
+            "en" => "en",
+            _ => "fr",
+        }
+    }
+
     pub fn adresse_complete(&self) -> String {
         // CréaDevis!B16 : adresse & " - " & CP & " " & ville
         let mut s = self.adresse.trim().to_string();
@@ -340,6 +354,7 @@ impl Db {
             "ALTER TABLE contrats ADD COLUMN pdf TEXT",
             "ALTER TABLE factures ADD COLUMN docx TEXT",
             "ALTER TABLE factures ADD COLUMN pdf TEXT",
+            "ALTER TABLE clients ADD COLUMN langue TEXT NOT NULL DEFAULT 'fr'",
         ] {
             let _ = conn.execute(sql, []);
         }
@@ -475,7 +490,7 @@ impl Db {
     pub fn clients(&self) -> Res<Vec<Client>> {
         let mut st = self
             .conn
-            .prepare("SELECT id,nom,contact,telephone,email,adresse,code_postal,ville,pays,notes FROM clients ORDER BY id")
+            .prepare("SELECT id,nom,contact,telephone,email,adresse,code_postal,ville,pays,notes,langue FROM clients ORDER BY id")
             .map_err(e)?;
         let rows = st
             .query_map([], |r| {
@@ -490,6 +505,7 @@ impl Db {
                     ville: r.get(7)?,
                     pays: r.get(8)?,
                     notes: r.get(9)?,
+                    langue: r.get(10)?,
                 })
             })
             .map_err(e)?;
@@ -506,13 +522,15 @@ impl Db {
         let id = if c.id == 0 { self.next_client_id() } else { c.id };
         self.conn
             .execute(
-                "INSERT INTO clients(id,nom,contact,telephone,email,adresse,code_postal,ville,pays,notes)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+                "INSERT INTO clients(id,nom,contact,telephone,email,adresse,code_postal,ville,pays,notes,langue)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,CASE WHEN ?11='' THEN 'fr' ELSE ?11 END)
                  ON CONFLICT(id) DO UPDATE SET nom=excluded.nom, contact=excluded.contact, telephone=excluded.telephone,
                    email=excluded.email, adresse=excluded.adresse, code_postal=excluded.code_postal, ville=excluded.ville,
-                   pays=excluded.pays, notes=excluded.notes",
+                   pays=excluded.pays, notes=excluded.notes,
+                   langue=CASE WHEN ?11='' THEN clients.langue ELSE ?11 END",
                 params![id, c.nom.trim(), c.contact.trim(), c.telephone.trim(), c.email.trim(), c.adresse.trim(),
-                        c.code_postal.trim(), c.ville.trim(), c.pays.trim().to_uppercase(), c.notes],
+                        c.code_postal.trim(), c.ville.trim(), c.pays.trim().to_uppercase(), c.notes,
+                        if c.langue.is_empty() { "" } else { c.langue() }],
             )
             .map_err(e)?;
         Ok(id)

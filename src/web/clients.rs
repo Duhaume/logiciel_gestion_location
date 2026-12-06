@@ -47,7 +47,7 @@ pub async fn liste(State(etat): State<App>, c: Connecte, Query(r): Query<Recherc
             div #liste {
                 p.gris { (list.len()) " client(s)" }
                 table {
-                    thead { tr { th.num { "N°" } th { "Association / entreprise" } th { "Contact" } th { "Email" } th { "Téléphone" } th { "Ville" } th.num { "Devis" } } }
+                    thead { tr { th.num { "N°" } th { "Association / entreprise" } th { "Contact" } th { "Email" } th { "Téléphone" } th { "Ville" } th { "Langue" } th.num { "Devis" } } }
                     tbody {
                         @for cl in &list {
                             tr.cliquable onclick={ "location.href='/clients/" (cl.id) "'" } {
@@ -57,6 +57,7 @@ pub async fn liste(State(etat): State<App>, c: Connecte, Query(r): Query<Recherc
                                 td { (cl.email) }
                                 td { (cl.telephone) }
                                 td { (cl.ville) " " (cl.pays) }
+                                td { span.langue { (cl.langue().to_uppercase()) } }
                                 td.num { (nb.get(&cl.id).copied().unwrap_or(0)) }
                             }
                         }
@@ -98,6 +99,12 @@ fn formulaire(etat: &App, c: &Connecte, cl: &Client, prochain: i64, nb_devis: us
                         label { "Code postal" input name="code_postal" value=(cl.code_postal); }
                         label { "Ville" input name="ville" value=(cl.ville); }
                         label { "Pays" input name="pays" value=(cl.pays) placeholder="AT"; }
+                    }
+                    h3 { "Langue des mails" }
+                    div.barre {
+                        @for (code, libelle) in crate::db::LANGUES {
+                            label.case { input type="radio" name="langue" value=(code) checked[cl.langue() == code]; (libelle) }
+                        }
                     }
                     h3 { "Notes" }
                     label { "Détail (activité, remarques…)" textarea name="notes" rows="3" { (cl.notes) } }
@@ -156,6 +163,8 @@ pub struct FormClient {
     pays: String,
     #[serde(default)]
     notes: String,
+    #[serde(default)]
+    langue: String,
 }
 
 pub async fn enregistre(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Form(f): Form<FormClient>) -> Response {
@@ -170,6 +179,7 @@ pub async fn enregistre(State(etat): State<App>, c: Connecte, Path(id): Path<i64
         ville: f.ville.trim().into(),
         pays: f.pays.trim().into(),
         notes: f.notes,
+        langue: if ["fr", "de", "en"].contains(&f.langue.as_str()) { f.langue.clone() } else { "fr".into() },
     };
     let r = if cl.nom.is_empty() {
         Err("Le nom de l'association / entreprise est obligatoire.".to_string())

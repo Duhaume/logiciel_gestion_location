@@ -7,6 +7,7 @@ mod contrats;
 mod devis;
 mod factures;
 mod lots;
+mod mailing;
 mod mails;
 mod mise_en_page;
 mod reglages;
@@ -41,13 +42,15 @@ pub struct Etat {
     sessions: Mutex<HashMap<String, Session>>,
     /// Création en lot en cours ou terminée (une à la fois).
     pub lot: Mutex<Option<lots::Lot>>,
+    /// Envoi groupé de mails en cours ou terminé.
+    pub mailing: Mutex<Option<lots::Lot>>,
 }
 
 pub type App = Arc<Etat>;
 
 impl Etat {
     pub fn new(db: Db) -> App {
-        Arc::new(Etat { db: Mutex::new(db), sessions: Mutex::new(HashMap::new()), lot: Mutex::new(None) })
+        Arc::new(Etat { db: Mutex::new(db), sessions: Mutex::new(HashMap::new()), lot: Mutex::new(None), mailing: Mutex::new(None) })
     }
 
     /// Exécute `f` sur la base avec les droits de `role` (`None` = aucun contrôle, réservé au serveur).
@@ -147,9 +150,14 @@ pub fn routes(etat: App) -> Router {
         .route("/parametres/import", post(reglages::importe))
         .route("/parametres/historique", post(reglages::historique))
         .route("/devis/{id}/mail", get(mails::redige).post(mails::envoie))
-        .route("/mails", get(mails::ecran))
-        .route("/mails/modeles", post(mails::enregistre_modele))
-        .route("/mails/modeles/{id}/supprimer", post(mails::supprime_modele))
+        .route("/mails", get(|| async { Redirect::permanent("/mailing") }))
+        .route("/mailing", get(mailing::ecran))
+        .route("/mailing/devis", get(mailing::vers_devis))
+        .route("/mailing/modeles", post(mailing::enregistre_modele))
+        .route("/mailing/modeles/{id}/supprimer", post(mailing::supprime_modele))
+        .route("/mailing/groupe", get(mailing::groupe).post(mailing::envoie_groupe))
+        .route("/mailing/groupe/etat", get(mailing::etat))
+        .route("/mailing/groupe/arreter", post(mailing::arrete))
         .route("/parametres/mail", post(mails::enregistre_reglages))
         .route("/parametres/mail/essai", post(mails::essai))
         .route("/mise-en-page", get(mise_en_page::ecran).post(mise_en_page::enregistre))
@@ -242,7 +250,7 @@ const PAGES: [(&str, &str, &str, bool); 14] = [
     ("devis", "Devis", "/devis", true),
     ("factures", "Factures", "/factures", true),
     ("contrats", "Contrats", "/contrats", true),
-    ("mails", "Mails", "/mails", true),
+    ("mailing", "Mailing", "/mailing", true),
     ("lots", "Créer en lot", "/lots", true),
     ("recettes", "Recettes par année", "/recettes", true),
     ("charges", "Charges", "/charges", true),
@@ -950,53 +958,57 @@ mod tests_mails {
     use std::io::{BufRead, BufReader, Write};
     use tower::ServiceExt;
 
-    /// Petit serveur SMTP d'essai : accepte un mail et renvoie (destinataires, contenu).
-    fn faux_smtp() -> (u16, std::sync::mpsc::Receiver<(Vec<String>, String)>) {
+    /// Petit serveur SMTP d'essai : accepte `n` connexions et renvoie pour chacune (destinataires, contenu).
+    pub fn faux_smtp_n(n: usize) -> (u16, std::sync::mpsc::Receiver<(Vec<String>, String)>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let (s, _) = l.accept().unwrap();
-            let mut w = s.try_clone().unwrap();
-            let mut r = BufReader::new(s);
-            let mut rcpt = vec![];
-            let mut data = String::new();
-            w.write_all(b"220 essai ESMTP\r\n").unwrap();
-            let mut ligne = String::new();
-            loop {
-                ligne.clear();
-                if r.read_line(&mut ligne).unwrap_or(0) == 0 {
-                    break;
-                }
-                let cmd = ligne.trim_end().to_ascii_uppercase();
-                if cmd.starts_with("EHLO") || cmd.starts_with("HELO") {
-                    w.write_all(b"250-essai\r\n250 8BITMIME\r\n").unwrap();
-                } else if cmd.starts_with("MAIL FROM") {
-                    w.write_all(b"250 OK\r\n").unwrap();
-                } else if cmd.starts_with("RCPT TO") {
-                    rcpt.push(ligne.trim_end()[8..].to_string());
-                    w.write_all(b"250 OK\r\n").unwrap();
-                } else if cmd == "DATA" {
-                    w.write_all(b"354 go\r\n").unwrap();
-                    loop {
-                        ligne.clear();
-                        r.read_line(&mut ligne).unwrap();
-                        if ligne == ".\r\n" {
-                            break;
-                        }
-                        data.push_str(&ligne);
+            for _ in 0..n {
+                let Ok((s, _)) = l.accept() else { return };
+                let mut w = s.try_clone().unwrap();
+                let mut r = BufReader::new(s);
+                let mut rcpt = vec![];
+                let mut data = String::new();
+                w.write_all(b"220 essai ESMTP\r\n").unwrap();
+                let mut ligne = String::new();
+                loop {
+                    ligne.clear();
+                    if r.read_line(&mut ligne).unwrap_or(0) == 0 {
+                        break;
                     }
-                    w.write_all(b"250 recu\r\n").unwrap();
-                } else if cmd == "QUIT" {
-                    w.write_all(b"221 au revoir\r\n").unwrap();
-                    break;
-                } else {
-                    w.write_all(b"250 OK\r\n").unwrap();
+                    let cmd = ligne.trim_end().to_ascii_uppercase();
+                    if cmd.starts_with("EHLO") || cmd.starts_with("HELO") {
+                        w.write_all(b"250-essai\r\n250 8BITMIME\r\n").unwrap();
+                    } else if cmd.starts_with("RCPT TO") {
+                        rcpt.push(ligne.trim_end()[8..].to_string());
+                        w.write_all(b"250 OK\r\n").unwrap();
+                    } else if cmd == "DATA" {
+                        w.write_all(b"354 go\r\n").unwrap();
+                        loop {
+                            ligne.clear();
+                            r.read_line(&mut ligne).unwrap();
+                            if ligne == ".\r\n" {
+                                break;
+                            }
+                            data.push_str(&ligne);
+                        }
+                        w.write_all(b"250 recu\r\n").unwrap();
+                    } else if cmd == "QUIT" {
+                        w.write_all(b"221 au revoir\r\n").unwrap();
+                        break;
+                    } else {
+                        w.write_all(b"250 OK\r\n").unwrap();
+                    }
                 }
+                tx.send((rcpt, data)).unwrap();
             }
-            tx.send((rcpt, data)).unwrap();
         });
         (port, rx)
+    }
+
+    fn faux_smtp() -> (u16, std::sync::mpsc::Receiver<(Vec<String>, String)>) {
+        faux_smtp_n(1)
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1079,8 +1091,100 @@ mod tests_mails {
         assert!(t.contains("Adresse invalide : pas-une-adresse"));
 
         // page Mails : journal et modèles
-        let t = texte(r.clone().oneshot(Request::get("/mails").header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap()).await;
-        assert!(t.contains("Relance de paiement") && t.contains("préparé (.eml)") && t.contains("envoyé"));
+        let t = texte(r.clone().oneshot(Request::get("/mailing").header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap()).await;
+        assert!(t.contains("Relance de paiement") && t.contains("Zahlungserinnerung") && t.contains("Payment reminder") && t.contains("préparé (.eml)") && t.contains("envoyé"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+
+#[cfg(test)]
+mod tests_mailing {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn langues_et_envoi_groupe() {
+        let (port, recu) = super::tests_mails::faux_smtp_n(3);
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        for (k, v) in [
+            ("mail_adresse", "location@exemple.org".to_string()),
+            ("mail_copie", "0".into()),
+            ("smtp_hote", "127.0.0.1".into()),
+            ("smtp_port", port.to_string()),
+            ("smtp_securite", "aucune".into()),
+        ] {
+            db.set_param(k, &v).unwrap();
+        }
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let req = Request::post("/connexion")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!("login={}&mdp={}", crate::demo::LOGIN, crate::demo::MDP.replace('#', "%23"))))
+            .unwrap();
+        let rep = r.clone().oneshot(req).await.unwrap();
+        let ck = rep.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+        let post = |u: &str, c: &str| Request::post(u).header("cookie", &ck).header("content-type", "application/x-www-form-urlencoded").body(Body::from(c.to_string())).unwrap();
+        let get = |u: &str| Request::get(u).header("cookie", &ck).body(Body::empty()).unwrap();
+        let texte = |rep: axum::response::Response| async move { String::from_utf8_lossy(&rep.into_body().collect().await.unwrap().to_bytes()).to_string() };
+
+        // langue enregistrée dans le dossier client, gardée par un enregistrement sans langue (import)
+        r.clone().oneshot(post("/clients/11", "nom=Ensemble+Vocal+Aurore&contact=Lukas+Berger&email=chor%40aurore.example&langue=de")).await.unwrap();
+        r.clone().oneshot(post("/clients/14", "nom=Cin%C3%A9-club+du+Quartier&contact=Anna+Weiss&email=cine%40club.example&langue=en")).await.unwrap();
+        etat.db(None, |db| {
+            let mut k = db.clients().unwrap().into_iter().find(|k| k.id == 11).unwrap();
+            k.langue = String::new();
+            db.save_client(&k).unwrap();
+        });
+        assert_eq!(etat.db(None, |db| db.clients().unwrap().into_iter().find(|k| k.id == 11).unwrap().langue), "de");
+
+        // mail d'un devis : modèle dans la langue du client, puis changement de langue
+        let x = etat.db(None, |db| db.devis_list().unwrap().into_iter().find(|x| x.client_id == 11 && x.statut == "accepte").unwrap());
+        let t = texte(r.clone().oneshot(get(&format!("/devis/{}/mail?modele=devis", x.id))).await.unwrap()).await;
+        assert!(t.contains("Guten Tag Lukas Berger") && t.contains(&format!("Angebot {}", x.numero)), "modèle allemand");
+        let t = texte(r.clone().oneshot(get(&format!("/devis/{}/mail?modele=devis&langue=fr", x.id))).await.unwrap()).await;
+        assert!(t.contains("Bonjour Lukas Berger"), "version française demandée");
+        let t = texte(r.clone().oneshot(get(&format!("/devis/{}/mail?modele=devis&langue=en", x.id))).await.unwrap()).await;
+        assert!(t.contains("Dear Lukas Berger"));
+
+        // envoi groupé à trois clients : chacun dans sa langue (l'allemand est vide : repli sur le français)
+        let t = texte(r.clone().oneshot(get("/mailing/groupe?langue=")).await.unwrap()).await;
+        assert!(t.contains("Envoi groupé") && t.contains("chor@aurore.example"));
+        let corps = "client=10&client=11&client=14&objet_fr=Nouvelle+saison+%E2%80%94+{Asso}&corps_fr=Bonjour+{Contact}&objet_de=&corps_de=&objet_en=New+season&corps_en=Dear+{Contact}&action=envoyer";
+        let rep = r.clone().oneshot(post("/mailing/groupe", corps)).await.unwrap();
+        assert_eq!(rep.status(), StatusCode::SEE_OTHER);
+        let mut messages = vec![];
+        for _ in 0..3 {
+            messages.push(recu.recv_timeout(std::time::Duration::from_secs(15)).unwrap());
+        }
+        let pour = |a: &str| messages.iter().find(|(rc, _)| rc.iter().any(|x| x.contains(a))).map(|(_, d)| d.clone()).unwrap();
+        assert!(pour("contact@petitpont.example").contains("Bonjour Claire Martin"));
+        assert!(pour("chor@aurore.example").contains("Bonjour Lukas Berger"), "allemand vide : français");
+        assert!(pour("cine@club.example").contains("Dear Anna Weiss") && pour("cine@club.example").contains("Subject: New season"));
+        assert!(messages.iter().all(|(rc, _)| rc.len() == 1), "chacun reçoit son propre mail");
+        for _ in 0..50 {
+            if etat.mailing.lock().unwrap().as_ref().map(|l| l.fini).unwrap_or(false) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(etat.mailing.lock().unwrap().as_ref().unwrap().journal.iter().filter(|j| j.2).count(), 3);
+        assert_eq!(etat.db(None, |db| db.envois(None).unwrap().iter().filter(|e| e.devis_id.is_none() && e.mode == "smtp").count()), 3);
+
+        // version .eml : une archive avec un fichier par langue, clients en copie cachée
+        let corps = "client=10&client=11&client=14&objet_fr=Info&corps_fr=Bonjour+{Contact}&objet_en=Info&corps_en=Dear+{Contact}&action=eml";
+        let rep = r.clone().oneshot(post("/mailing/groupe", corps)).await.unwrap();
+        assert_eq!(rep.headers().get(header::CONTENT_TYPE).unwrap(), "application/zip");
+        let octets = rep.into_body().collect().await.unwrap().to_bytes();
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(octets.to_vec())).unwrap();
+        assert_eq!(z.len(), 3, "FR, DE, EN");
+        let mut en = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("Envoi groupé EN.eml").unwrap(), &mut en).unwrap();
+        assert!(en.contains("Bcc: cine@club.example") && en.contains("Dear Sir or Madam"));
     }
 }

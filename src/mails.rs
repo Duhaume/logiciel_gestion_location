@@ -23,6 +23,7 @@ pub fn schema(conn: &rusqlite::Connection) -> Res<()> {
 CREATE TABLE IF NOT EXISTS modeles_mail (
     id     INTEGER PRIMARY KEY,
     cle    TEXT NOT NULL DEFAULT '',
+    langue TEXT NOT NULL DEFAULT 'fr',
     nom    TEXT NOT NULL,
     objet  TEXT NOT NULL,
     corps  TEXT NOT NULL,
@@ -43,17 +44,30 @@ CREATE INDEX IF NOT EXISTS idx_mails_devis ON mails_envoyes(devis_id);
 "#,
     )
     .map_err(|e| e.to_string())?;
-    let n: i64 = conn.query_row("SELECT COUNT(*) FROM modeles_mail", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-    if n == 0 {
-        for (i, (cle, nom, objet, corps)) in MODELES_DEFAUT.iter().enumerate() {
-            conn.execute("INSERT INTO modeles_mail(cle,nom,objet,corps,ordre) VALUES (?1,?2,?3,?4,?5)", params![cle, nom, objet, corps, i as i64])
-                .map_err(|e| e.to_string())?;
+    let _ = conn.execute("ALTER TABLE modeles_mail ADD COLUMN langue TEXT NOT NULL DEFAULT 'fr'", []);
+    // anciens modèles proposés (français + allemand dans le même texte) : remplacés par la version française
+    // seulement s'ils n'ont pas été modifiés
+    for (cle, _, _, corps) in ANCIENS_BILINGUES {
+        let _ = conn.execute("DELETE FROM modeles_mail WHERE cle=?1 AND corps=?2", params![cle, corps]);
+    }
+    // modèles proposés manquants (par clé et par langue)
+    for (i, (cle, langue, nom, objet, corps)) in MODELES_DEFAUT.iter().enumerate() {
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM modeles_mail WHERE cle=?1 AND langue=?2", params![cle, langue], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            conn.execute(
+                "INSERT INTO modeles_mail(cle,langue,nom,objet,corps,ordre) VALUES (?1,?2,?3,?4,?5,?6)",
+                params![cle, langue, nom, objet, corps, i as i64],
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
     Ok(())
 }
 
-const MODELES_DEFAUT: [(&str, &str, &str, &str); 4] = [
+/// Premiers modèles proposés (version du 6 décembre 2026), à remplacer s'ils n'ont pas été touchés.
+const ANCIENS_BILINGUES: [(&str, &str, &str, &str); 4] = [
     (
         "devis",
         "Envoi du devis",
@@ -80,10 +94,45 @@ const MODELES_DEFAUT: [(&str, &str, &str, &str); 4] = [
     ),
 ];
 
+/// Modèles proposés : (clé, langue, nom, objet, texte).
+const MODELES_DEFAUT: [(&str, &str, &str, &str, &str); 15] = [
+    ("devis", "fr", "Envoi du devis", "Devis {Nb_Devis} — {Lieu} — {Dates}",
+     "Bonjour {Contact},\n\nVeuillez trouver ci-joint notre devis {Nb_Devis} pour la mise à disposition de la {Lieu} ({Dates}), d'un montant de {Prix}.\nIl est valable jusqu'au {Validite}.\n\nNous restons à votre disposition pour toute question.\n\nBien cordialement,\n\n{Signature}"),
+    ("devis", "de", "Angebot", "Angebot {Nb_Devis} — {Platz} — {Dates_DE}",
+     "Guten Tag {Contact},\n\nanbei erhalten Sie unser Angebot {Nb_Devis} für {Platz} ({Dates_DE}) über {Prix}.\nDas Angebot ist gültig bis {Validite_DE}.\n\nFür Fragen stehen wir Ihnen gerne zur Verfügung.\n\nMit freundlichen Grüßen\n\n{Signature}"),
+    ("devis", "en", "Quotation", "Quotation {Nb_Devis} — {Dates}",
+     "Dear {Contact},\n\nPlease find attached our quotation {Nb_Devis} for the rental of {Lieu} ({Dates}), amounting to {Prix}.\nIt is valid until {Validite}.\n\nPlease do not hesitate to contact us with any questions.\n\nKind regards,\n\n{Signature}"),
+    ("convention", "fr", "Convention et facture d'acompte", "Convention et facture d'acompte — {Nb_Devis} — {Asso}",
+     "Bonjour {Contact},\n\nVeuillez trouver ci-joint la convention de mise à disposition de la {Lieu} ({Dates}) ainsi que la facture d'acompte de {Acompte}.\nMerci de nous retourner la convention signée et de régler l'acompte avant le {Echeance}.\n\nBien cordialement,\n\n{Signature}"),
+    ("convention", "de", "Vertrag und Anzahlungsrechnung", "Vertrag und Anzahlungsrechnung — {Nb_Devis} — {Asso}",
+     "Guten Tag {Contact},\n\nanbei erhalten Sie den Vertrag für {Platz} ({Dates_DE}) sowie die Anzahlungsrechnung über {Acompte}.\nBitte senden Sie uns den unterschriebenen Vertrag zurück und überweisen Sie die Anzahlung bis {Echeance_DE}.\n\nMit freundlichen Grüßen\n\n{Signature}"),
+    ("convention", "en", "Agreement and deposit invoice", "Rental agreement and deposit invoice — {Nb_Devis} — {Asso}",
+     "Dear {Contact},\n\nPlease find attached the rental agreement for {Lieu} ({Dates}) and the deposit invoice of {Acompte}.\nPlease return the signed agreement and pay the deposit by {Echeance}.\n\nKind regards,\n\n{Signature}"),
+    ("solde", "fr", "Facture de solde", "Facture {Numero_Facture} — {Asso}",
+     "Bonjour {Contact},\n\nMerci pour votre venue. Veuillez trouver ci-joint la facture {Numero_Facture} d'un montant de {Montant_Facture}, à régler avant le {Echeance}.\n\nBien cordialement,\n\n{Signature}"),
+    ("solde", "de", "Schlussrechnung", "Rechnung {Numero_Facture} — {Asso}",
+     "Guten Tag {Contact},\n\nvielen Dank für Ihren Besuch. Anbei erhalten Sie die Rechnung {Numero_Facture} über {Montant_Facture}, zahlbar bis {Echeance_DE}.\n\nMit freundlichen Grüßen\n\n{Signature}"),
+    ("solde", "en", "Final invoice", "Invoice {Numero_Facture} — {Asso}",
+     "Dear {Contact},\n\nThank you for your visit. Please find attached invoice {Numero_Facture} for {Montant_Facture}, payable by {Echeance}.\n\nKind regards,\n\n{Signature}"),
+    ("relance", "fr", "Relance de paiement", "Rappel : facture {Numero_Facture} — {Asso}",
+     "Bonjour {Contact},\n\nSauf erreur de notre part, la facture {Numero_Facture} d'un montant de {Montant_Facture}, échue le {Echeance}, n'a pas encore été réglée. Vous la trouverez à nouveau ci-jointe.\nSi le paiement a été effectué entre-temps, merci de ne pas tenir compte de ce message.\n\nBien cordialement,\n\n{Signature}"),
+    ("relance", "de", "Zahlungserinnerung", "Zahlungserinnerung: Rechnung {Numero_Facture} — {Asso}",
+     "Guten Tag {Contact},\n\nunserer Kenntnis nach ist die Rechnung {Numero_Facture} über {Montant_Facture} (fällig am {Echeance_DE}) noch offen. Sie finden sie anbei erneut.\nSollten Sie die Zahlung bereits veranlasst haben, betrachten Sie dieses Schreiben bitte als gegenstandslos.\n\nMit freundlichen Grüßen\n\n{Signature}"),
+    ("relance", "en", "Payment reminder", "Reminder: invoice {Numero_Facture} — {Asso}",
+     "Dear {Contact},\n\nAccording to our records, invoice {Numero_Facture} for {Montant_Facture}, due on {Echeance}, has not yet been paid. Please find it attached again.\nIf you have already made the payment, please disregard this message.\n\nKind regards,\n\n{Signature}"),
+    ("groupe", "fr", "Information à tous", "Information — {Etablissement}",
+     "Bonjour {Contact},\n\n\n\nBien cordialement,\n\n{Signature}"),
+    ("groupe", "de", "Information an alle", "Information — {Etablissement}",
+     "Guten Tag {Contact},\n\n\n\nMit freundlichen Grüßen\n\n{Signature}"),
+    ("groupe", "en", "Information to all", "Information — {Etablissement}",
+     "Dear {Contact},\n\n\n\nKind regards,\n\n{Signature}"),
+];
+
 #[derive(Clone, Debug, Default)]
 pub struct ModeleMail {
     pub id: i64,
     pub cle: String,
+    pub langue: String,
     pub nom: String,
     pub objet: String,
     pub corps: String,
@@ -104,9 +153,9 @@ pub struct Envoi {
 
 impl Db {
     pub fn modeles_mail(&self) -> Res<Vec<ModeleMail>> {
-        let mut st = self.conn.prepare("SELECT id,cle,nom,objet,corps FROM modeles_mail ORDER BY ordre, id").map_err(|e| e.to_string())?;
+        let mut st = self.conn.prepare("SELECT id,cle,langue,nom,objet,corps FROM modeles_mail ORDER BY CASE langue WHEN 'fr' THEN 0 WHEN 'de' THEN 1 ELSE 2 END, ordre, id").map_err(|e| e.to_string())?;
         let v = st
-            .query_map([], |r| Ok(ModeleMail { id: r.get(0)?, cle: r.get(1)?, nom: r.get(2)?, objet: r.get(3)?, corps: r.get(4)? }))
+            .query_map([], |r| Ok(ModeleMail { id: r.get(0)?, cle: r.get(1)?, langue: r.get(2)?, nom: r.get(3)?, objet: r.get(4)?, corps: r.get(5)? }))
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
@@ -121,14 +170,17 @@ impl Db {
         if m.id == 0 {
             self.conn
                 .execute(
-                    "INSERT INTO modeles_mail(cle,nom,objet,corps,ordre) VALUES ('',?1,?2,?3,(SELECT COALESCE(MAX(ordre),0)+1 FROM modeles_mail))",
-                    params![m.nom.trim(), m.objet.trim(), m.corps],
+                    "INSERT INTO modeles_mail(cle,langue,nom,objet,corps,ordre) VALUES ('',?1,?2,?3,?4,(SELECT COALESCE(MAX(ordre),0)+1 FROM modeles_mail))",
+                    params![langue_valide(&m.langue), m.nom.trim(), m.objet.trim(), m.corps],
                 )
                 .map_err(|e| e.to_string())?;
             Ok(self.conn.last_insert_rowid())
         } else {
             self.conn
-                .execute("UPDATE modeles_mail SET nom=?1, objet=?2, corps=?3 WHERE id=?4", params![m.nom.trim(), m.objet.trim(), m.corps, m.id])
+                .execute(
+                    "UPDATE modeles_mail SET nom=?1, objet=?2, corps=?3, langue=?4 WHERE id=?5",
+                    params![m.nom.trim(), m.objet.trim(), m.corps, langue_valide(&m.langue), m.id],
+                )
                 .map_err(|e| e.to_string())?;
             Ok(m.id)
         }
@@ -174,6 +226,14 @@ impl Db {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         Ok(v)
+    }
+}
+
+pub fn langue_valide(l: &str) -> &'static str {
+    match l {
+        "de" => "de",
+        "en" => "en",
+        _ => "fr",
     }
 }
 
@@ -293,7 +353,9 @@ pub fn valeurs(d: &Donnees, x: &Devis, facture_id: Option<i64>, r: &Reglages) ->
     v.insert("Prix".into(), euros(calc.total));
     v.insert("Acompte".into(), euros(calc.acompte));
     v.insert("Reste_a_payer".into(), euros(calc.total - d.paye_sum(x.id)));
-    v.insert("Validite".into(), pricing::date_fr(pricing::add_months(x.date_devis, d.regles.validite_mois)));
+    let validite = pricing::add_months(x.date_devis, d.regles.validite_mois);
+    v.insert("Validite".into(), pricing::date_fr(validite));
+    v.insert("Validite_DE".into(), pricing::date_de(validite));
     v.insert("Etablissement".into(), d.etablissement());
     v.insert("Signature".into(), r.signature.trim().to_string());
     let contact = d.client(x.client_id).map(|c| if c.contact.trim().is_empty() { c.nom.clone() } else { c.contact.clone() }).unwrap_or_default();
@@ -313,6 +375,19 @@ pub fn valeurs(d: &Donnees, x: &Devis, facture_id: Option<i64>, r: &Reglages) ->
         v.insert("Echeance".into(), pricing::date_fr(ech));
         v.insert("Echeance_DE".into(), pricing::date_de(ech));
     }
+    v
+}
+
+/// Valeurs des repères d'un mail groupé (sans devis) : le client, l'établissement et la signature.
+pub fn valeurs_client(d: &Donnees, c: &crate::db::Client, r: &Reglages) -> BTreeMap<String, String> {
+    let mut v = BTreeMap::new();
+    v.insert("Contact".into(), if c.contact.trim().is_empty() { c.nom.clone() } else { c.contact.clone() });
+    v.insert("Asso".into(), c.nom.clone());
+    v.insert("Associationent".into(), c.nom.clone());
+    v.insert("Ville".into(), c.ville.clone());
+    v.insert("Etablissement".into(), d.etablissement());
+    v.insert("Signature".into(), r.signature.trim().to_string());
+    v.insert("Lieu".into(), d.regles.nom_lieu.clone());
     v
 }
 
@@ -471,7 +546,18 @@ mod tests {
     fn modeles_par_defaut() {
         let db = Db::memory().unwrap();
         let m = db.modeles_mail().unwrap();
-        assert_eq!(m.len(), 4);
-        assert!(m.iter().any(|x| x.cle == "relance"));
+        assert_eq!(m.len(), 15);
+        for l in ["fr", "de", "en"] {
+            assert!(m.iter().any(|x| x.cle == "relance" && x.langue == l), "{l}");
+        }
+        // les anciens modèles bilingues non modifiés sont remplacés, une seule fois
+        let (cle, nom, objet, corps) = ANCIENS_BILINGUES[0];
+        db.conn.execute("DELETE FROM modeles_mail WHERE cle='devis' AND langue='fr'", []).unwrap();
+        db.conn.execute("INSERT INTO modeles_mail(cle,langue,nom,objet,corps) VALUES (?1,'fr',?2,?3,?4)", params![cle, nom, objet, corps]).unwrap();
+        schema(&db.conn).unwrap();
+        schema(&db.conn).unwrap();
+        let m = db.modeles_mail().unwrap();
+        assert_eq!(m.len(), 15);
+        assert!(!m.iter().any(|x| x.corps == corps));
     }
 }
