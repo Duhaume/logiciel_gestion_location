@@ -204,3 +204,11 @@ p.legende { font-size: .9rem; color: var(--gris); }
 p.legende .rec { color: var(--accent); }
 p.legende .chg { color: var(--orange); }
 nav.onglets span.gris { padding: 5px 4px; }
+
+/* ---------- étape 4 : réglages */
+.grille-cartes { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 0 14px; }
+form.ligne-tarif { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0; }
+form.ligne-tarif input:not(.moyen):not([type=checkbox]) { flex: 1; min-width: 8em; }
+form.ligne-tarif + form.en-ligne { margin-left: 4px; }
+td > form.ligne-tarif { display: inline-flex; }
+table + .deux-colonnes, table + .carte { margin-top: 14px; }

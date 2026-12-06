@@ -174,6 +174,8 @@ pub struct Tarif {
 
 #[derive(Clone, Debug, Default)]
 pub struct Ligne {
+    /// Identifiant en base (les lignes sont réécrites à chaque enregistrement du devis).
+    #[allow(dead_code)]
     pub id: i64,
     pub fr: String,
     pub de: String,

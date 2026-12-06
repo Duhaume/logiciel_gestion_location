@@ -7,9 +7,8 @@ recettes par année, charges, bilan et prévisionnel, création en lot, comptes 
 Application web écrite en Rust (axum + htmx) : on l'utilise depuis un navigateur, à plusieurs en même temps.
 Base de données SQLite dans un seul fichier. Déploiement par Docker.
 
-> **Version web en cours de construction** (branche `web`) : tout est disponible sauf Tarifs & motifs, Paramètres
-> et Comptes utilisateurs, qui arrivent à la dernière étape.
-> Dans le navigateur, un Word se télécharge pour être modifié, puis se renvoie avec le bouton ↑ : le PDF est refait.
+> Dans le navigateur, un Word (facture, contrat) se télécharge pour être modifié, puis se renvoie avec le
+> bouton ↑ : le PDF est refait automatiquement.
 
 ## Fonctions
 
@@ -23,7 +22,7 @@ Base de données SQLite dans un seul fichier. Déploiement par Docker.
 | Créer en lot | contrats et factures pour plusieurs devis d'un coup |
 | Recettes, Charges, Bilan | recettes par année, dépenses, résultat, prévisionnel, export CSV |
 | Tarifs & motifs | grille de prix et motifs FR/DE modifiables |
-| Paramètres | en-tête des documents, dossiers, import de l'ancien classeur, sauvegarde |
+| Paramètres | en-tête des documents, logos, modèles Word, import de l'ancien classeur, historique, sauvegarde téléchargeable |
 | Comptes utilisateurs | comptes, rôles (Administrateur, Gestion, Consultation), journal des connexions |
 
 Un devis dont l'événement est passé depuis plus d'un mois est verrouillé (on peut encore le facturer).

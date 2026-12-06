@@ -1,0 +1,615 @@
+//! Réglages : tarifs & motifs, paramètres (textes, logos, modèles, sauvegarde, import, historique),
+//! comptes utilisateurs.
+
+use super::{bouton_post, fichier, lit_envoi, page, titre, App, Connecte};
+use crate::comptes::{Role, BLOCAGE_MINUTES, ESSAIS_MAX, MDP_MIN};
+use crate::db::{Motif, Tarif};
+use crate::metier::{self, dossier_televersements, lit_nombre, Donnees};
+use axum::extract::{Multipart, Path, State};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::Form;
+use maud::{html, Markup};
+use serde::Deserialize;
+use std::path::PathBuf;
+
+const CATEGORIES: [(&str, &str); 4] = [
+    ("studio", "Salle principale — prix selon le nombre de jours"),
+    ("foyer", "Foyer"),
+    ("reunion", "Salle de réunion"),
+    ("technicien", "Technicien"),
+];
+const REGLES: [(&str, &str); 6] = [
+    ("prix_tapis", "Tapis de danse (€)"),
+    ("surtaxe_unite", "Surtaxe : prix d'une unité (€)"),
+    ("remise_unite", "Remise : prix d'une unité (€)"),
+    ("acompte_pct", "Acompte (% du total)"),
+    ("validite_mois", "Validité du devis (mois)"),
+    ("delai_paiement", "Délai de paiement des factures (jours)"),
+];
+const TEXTES: [(&str, &str, bool); 8] = [
+    ("ville", "Ville (« Vienne, le … »)", false),
+    ("expediteur", "Expéditeur (une ligne par ligne)", true),
+    ("conditions", "Conditions (une par ligne)", true),
+    ("tva", "Mention TVA", false),
+    ("pied", "Pied de page", true),
+    ("banque", "Banque", false),
+    ("iban", "IBAN", false),
+    ("bic", "BIC", false),
+];
+
+fn charge(etat: &App, c: &Connecte, actif: &str) -> Result<Donnees, Response> {
+    etat.db(Some(c.role()), |db| Donnees::charge(db)).map_err(|e| super::erreur(etat, c, actif, &e))
+}
+
+fn admin_seul(etat: &App, c: &Connecte, actif: &str) -> Option<Response> {
+    (c.role() != Role::Admin).then(|| super::erreur(etat, c, actif, "Réservé aux administrateurs."))
+}
+
+fn resultat(etat: &App, c: &Connecte, r: Result<String, String>, vers: &str) -> Response {
+    match r {
+        Ok(m) => etat.flash(&c.token, m, false),
+        Err(e) => etat.flash(&c.token, e, true),
+    }
+    Redirect::to(vers).into_response()
+}
+
+fn code_txt(x: f64) -> String {
+    if (x - x.round()).abs() < 1e-9 { format!("{}", x.round() as i64) } else { format!("{x}").replace('.', ",") }
+}
+
+// ================================================================== tarifs & motifs
+
+pub async fn tarifs(State(etat): State<App>, c: Connecte) -> Response {
+    let d = match charge(&etat, &c, "tarifs") {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let admin = c.role() == Role::Admin;
+    let prochain_motif = d.motifs.iter().map(|m| m.code).max().unwrap_or(100) + 1;
+    page(
+        &etat,
+        &c,
+        "tarifs",
+        "Tarifs & motifs",
+        html! {
+            (titre("Tarifs & motifs", "Grilles de prix utilisées par le calcul des devis."))
+            @if !admin { p.message.gris { "Seuls les administrateurs peuvent modifier les tarifs, les règles et les motifs." } }
+            div.grille-cartes {
+                @for (cat, libelle) in CATEGORIES {
+                    div.carte {
+                        h3 { (libelle) }
+                        table.mini {
+                            tr { th { "Code" } th { "Libellé" } th { "Prix (€)" } th {} }
+                            @for t in d.tarifs.iter().filter(|t| t.categorie == cat) {
+                                tr {
+                                    @if admin {
+                                        td { (code_txt(t.code)) }
+                                        td colspan="3" {
+                                            form.ligne-tarif method="post" action="/tarifs" {
+                                                input type="hidden" name="categorie" value=(cat);
+                                                input type="hidden" name="code" value=(code_txt(t.code));
+                                                input name="libelle" value=(t.libelle);
+                                                input.moyen name="prix" value=(code_txt(t.prix)) inputmode="decimal";
+                                                button.petit type="submit" title="Enregistrer" { "✔" }
+                                            }
+                                            @if t.code != 0.0 {
+                                                (bouton_post(&format!("/tarifs/{cat}/{}/supprimer", code_txt(t.code).replace(',', ".")), "✕", "petit danger", Some(&format!("Supprimer le tarif « {} » ?", t.libelle))))
+                                            }
+                                        }
+                                    } @else {
+                                        td { (code_txt(t.code)) } td { (t.libelle) } td.num { (super::euros(t.prix)) } td {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            @if admin {
+                div.carte {
+                    h3 { "Ajouter un tarif" }
+                    form.barre method="post" action="/tarifs" {
+                        select name="categorie" { @for (cat, libelle) in CATEGORIES { option value=(cat) { (libelle.split(" — ").next().unwrap_or(libelle)) } } }
+                        input.court name="code" placeholder="Code" inputmode="decimal" required;
+                        input name="libelle" placeholder="Libellé" required;
+                        input.moyen name="prix" placeholder="Prix €" inputmode="decimal" required;
+                        button.principal type="submit" { "Ajouter" }
+                    }
+                    p.aide { "Le code est la valeur choisie dans le devis (nombre de jours, 0,5 pour une demi-journée, 9 pour une soirée…). Un code existant est remplacé." }
+                }
+            }
+            div.deux-colonnes {
+                div.carte {
+                    h3 { "Règles de calcul" }
+                    form method="post" action="/tarifs/regles" {
+                        div.grille-form {
+                            @for (k, l) in REGLES {
+                                label for=(k) { (l) }
+                                input.moyen id=(k) name=(k) value=(d.p(k)) inputmode="decimal" disabled[!admin];
+                            }
+                        }
+                        @if admin { div.actions { button.principal type="submit" { "Enregistrer les règles" } } }
+                    }
+                }
+                div.carte {
+                    h3 { "Motifs (pour / für)" }
+                    table.mini {
+                        @for m in &d.motifs {
+                            tr {
+                                td { (m.code) }
+                                td {
+                                    @if admin {
+                                        form.ligne-tarif method="post" action="/motifs" {
+                                            input type="hidden" name="code" value=(m.code);
+                                            input name="fr" value=(m.fr) aria-label="Français";
+                                            input name="de" value=(m.de) aria-label="Deutsch";
+                                            button.petit type="submit" title="Enregistrer" { "✔" }
+                                        }
+                                    } @else { (m.fr) " / " (m.de) }
+                                }
+                            }
+                        }
+                    }
+                    @if admin {
+                        form.barre method="post" action="/motifs" {
+                            input type="hidden" name="code" value=(prochain_motif);
+                            span.gris { "Nouveau motif " (prochain_motif) }
+                            input name="fr" placeholder="Français" required;
+                            input name="de" placeholder="Deutsch";
+                            button.petit type="submit" { "Ajouter" }
+                        }
+                    }
+                }
+            }
+        },
+    )
+    .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct FormTarif {
+    categorie: String,
+    code: String,
+    libelle: String,
+    prix: String,
+}
+
+pub async fn enregistre_tarif(State(etat): State<App>, c: Connecte, Form(f): Form<FormTarif>) -> Response {
+    let r = match (lit_nombre(&f.code).filter(|x| (0.0..=99.0).contains(x)), lit_nombre(&f.prix).filter(|x| *x >= 0.0)) {
+        (Some(code), Some(prix)) if CATEGORIES.iter().any(|(k, _)| *k == f.categorie) => {
+            let t = Tarif { categorie: f.categorie.clone(), code, libelle: f.libelle.trim().into(), prix };
+            etat.db(Some(c.role()), |db| db.save_tarif(&t)).map(|_| format!("Tarif « {} » enregistré.", t.libelle))
+        }
+        _ => Err("Indiquez un code (0 à 99) et un prix.".into()),
+    };
+    resultat(&etat, &c, r, "/tarifs")
+}
+
+pub async fn supprime_tarif(State(etat): State<App>, c: Connecte, Path((cat, code)): Path<(String, String)>) -> Response {
+    let r = match lit_nombre(&code) {
+        Some(code) if code != 0.0 => etat.db(Some(c.role()), |db| db.delete_tarif(&cat, code)).map(|_| "Tarif supprimé.".to_string()),
+        _ => Err("Ce tarif ne peut pas être supprimé.".into()),
+    };
+    resultat(&etat, &c, r, "/tarifs")
+}
+
+pub async fn enregistre_regles(State(etat): State<App>, c: Connecte, Form(f): Form<std::collections::HashMap<String, String>>) -> Response {
+    let r = etat.db(Some(c.role()), |db| -> Result<String, String> {
+        for (k, l) in REGLES {
+            let v = f.get(k).map(|s| s.trim().to_string()).unwrap_or_default();
+            if lit_nombre(&v).filter(|x| *x >= 0.0).is_none() {
+                return Err(format!("{l} : nombre attendu."));
+            }
+            db.set_param(k, &v)?;
+        }
+        Ok("Règles de calcul enregistrées.".into())
+    });
+    resultat(&etat, &c, r, "/tarifs")
+}
+
+#[derive(Deserialize)]
+pub struct FormMotif {
+    code: i64,
+    fr: String,
+    #[serde(default)]
+    de: String,
+}
+
+pub async fn enregistre_motif(State(etat): State<App>, c: Connecte, Form(f): Form<FormMotif>) -> Response {
+    let r = if f.fr.trim().is_empty() {
+        Err("Le libellé en français est obligatoire.".to_string())
+    } else {
+        let m = Motif { code: f.code, fr: f.fr.clone(), de: f.de.clone() };
+        etat.db(Some(c.role()), |db| db.save_motif(&m)).map(|_| format!("Motif {} enregistré.", f.code))
+    };
+    resultat(&etat, &c, r, "/tarifs")
+}
+
+// ================================================================== paramètres
+
+pub async fn parametres(State(etat): State<App>, c: Connecte) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    let d = match charge(&etat, &c, "parametres") {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let nom = |k: &str| {
+        let v = d.p(k);
+        std::path::Path::new(&v).file_name().map(|f| f.to_string_lossy().to_string()).filter(|_| !v.is_empty()).unwrap_or_else(|| "aucun".into())
+    };
+    let excel = PathBuf::from(d.p("source_excel"));
+    page(
+        &etat,
+        &c,
+        "parametres",
+        "Paramètres",
+        html! {
+            (titre("Paramètres", "Établissement, textes des documents, modèles Word, sauvegarde et reprise des anciennes données."))
+            div.carte {
+                h3 { "Établissement" }
+                form method="post" action="/parametres/textes" {
+                    div.grille2 {
+                        label { "Nom de l'établissement" input name="etab_nom" value=(d.p("etab_nom")); span.aide { "affiché en haut de l'application et des documents" } }
+                        label { "Nom du lieu loué" input name="nom_lieu" value=(d.p("nom_lieu")); span.aide { "utilisé dans les intitulés : « Location … », « Foyer … »" } }
+                    }
+                    h3 { "En-tête et textes des devis / factures" }
+                    @for (k, l, multi) in TEXTES {
+                        label { (l) @if multi { textarea name=(k) rows="3" { (d.p(k)) } } @else { input name=(k) value=(d.p(k)); } }
+                    }
+                    div.actions { button.principal type="submit" { "Enregistrer les textes" } }
+                }
+            }
+            div.carte {
+                h3 { "Logos" }
+                @for (k, l) in [("logo", "Logo principal (en-tête, application)"), ("logo2", "Logo secondaire (pied de page des PDF)")] {
+                    div.ligne-modele {
+                        span { strong { (l) " : " } (nom(k)) }
+                        form method="post" action={ "/parametres/logo/" (k) } enctype="multipart/form-data" {
+                            input type="file" name="fichier" accept=".png,.jpg,.jpeg" required;
+                            button.petit type="submit" { "Envoyer" }
+                        }
+                        @if !d.p(k).is_empty() { (bouton_post(&format!("/parametres/logo/{k}/retirer"), "Retirer", "petit danger", None)) }
+                    }
+                }
+            }
+            div.carte {
+                h3 { "Modèles Word" }
+                p.aide { "Champs remplis automatiquement : Devis_N, Asso, Contact, Adresse_, Code_Postal, Ville_, Prix, Acompte, Reste_à_payer, Date_J1…J7, Répétition_1…3, Lieu, Platz, Motif1, Motif_Allemand, Convention_, Convention__1mois, Today… (ou des repères {{Asso}}). Les anciens .doc sont convertis une fois avec LibreOffice." }
+                @for (k, l) in [("modele_contrat", "Convention"), ("modele_facture_acompte", "Facture d'acompte"), ("modele_facture", "Facture (solde / totale)")] {
+                    div.ligne-modele {
+                        span { strong { (l) " : " } (nom(k)) }
+                        form method="post" action={ "/modeles/" (k) } enctype="multipart/form-data" {
+                            input type="hidden" name="retour" value="/parametres";
+                            input type="file" name="fichier" accept=".docx,.doc" required;
+                            button.petit type="submit" { "Envoyer" }
+                        }
+                    }
+                }
+                p.gris { "Documents créés rangés dans : " span.mono { (d.p("dossier_documents")) } }
+            }
+            div.carte {
+                h3 { "Base de données" }
+                p.gris { "Fichier : " span.mono { (metier::db_path().display()) } }
+                a.bouton href="/parametres/sauvegarde" { "Télécharger une sauvegarde" }
+                p.aide { "Une copie complète de la base (clients, devis, factures, comptes…), à garder en lieu sûr." }
+            }
+            div.carte {
+                h3 { "Reprendre les données de l'ancien classeur Excel" }
+                p.gris { "Clients, motifs, devis (Suivi_Devis et feuilles 2023 à 2027), factures payées et charges. Rien n'est importé deux fois." }
+                form.barre method="post" action="/parametres/import" enctype="multipart/form-data" onsubmit="return confirm('Importer les données de ce classeur ?')" {
+                    input type="file" name="fichier" accept=".xlsm,.xlsx" required;
+                    button.principal type="submit" { "Importer ce classeur" }
+                }
+                @if excel.is_file() {
+                    form.barre method="post" action="/parametres/import" enctype="multipart/form-data" onsubmit="return confirm('Importer les données du classeur du serveur ?')" {
+                        input type="hidden" name="serveur" value="1";
+                        span { "ou le classeur du serveur : " span.mono { (excel.display()) } }
+                        button type="submit" { "Importer" }
+                    }
+                }
+            }
+            div.carte {
+                h3 { "Reprendre l'historique des conventions et factures" }
+                p.gris { "Importez d'abord le classeur. Ensuite, chaque convention ou facture (Word ou PDF, sous-dossiers compris) du dossier ci-dessous dont le nom ou le contenu porte un numéro SMJB-… est reliée à son devis. Les modèles vierges sont ignorés." }
+                form.barre method="post" action="/parametres/historique" onsubmit="return confirm('Parcourir ce dossier et relier les documents aux devis ?')" {
+                    input name="dossier" value=(d.p("dossier_historique")) size="50";
+                    button.principal type="submit" { "Reprendre l'historique" }
+                }
+                p.gris { (d.documents.len()) " document(s) d'historique connus." }
+            }
+        },
+    )
+    .into_response()
+}
+
+pub async fn enregistre_textes(State(etat): State<App>, c: Connecte, Form(f): Form<std::collections::HashMap<String, String>>) -> Response {
+    let r = etat.db(Some(c.role()), |db| -> Result<String, String> {
+        for k in ["etab_nom", "nom_lieu"].into_iter().chain(TEXTES.iter().map(|t| t.0)) {
+            if let Some(v) = f.get(k) {
+                db.set_param(k, &v.replace("\r\n", "\n"))?;
+            }
+        }
+        Ok("Paramètres enregistrés.".into())
+    });
+    resultat(&etat, &c, r, "/parametres")
+}
+
+pub async fn envoie_logo(State(etat): State<App>, c: Connecte, Path(cle): Path<String>, m: Multipart) -> Response {
+    let r = async {
+        if c.role() != Role::Admin || !["logo", "logo2"].contains(&cle.as_str()) {
+            return Err("Réservé aux administrateurs.".to_string());
+        }
+        let (_, f) = lit_envoi(m).await?;
+        let (nom, octets) = f.ok_or("Choisissez une image.")?;
+        let format = image::guess_format(&octets).map_err(|_| "Image illisible (PNG ou JPEG attendu).".to_string())?;
+        let ext = match format {
+            image::ImageFormat::Png => "png",
+            image::ImageFormat::Jpeg => "jpg",
+            _ => return Err("Image PNG ou JPEG attendue.".into()),
+        };
+        image::load_from_memory(&octets).map_err(|e| format!("Image illisible : {e}"))?;
+        let dossier = dossier_televersements("logos");
+        std::fs::create_dir_all(&dossier).map_err(|e| e.to_string())?;
+        let cible = dossier.join(format!("{cle}.{ext}"));
+        std::fs::write(&cible, &octets).map_err(|e| e.to_string())?;
+        etat.db(Some(c.role()), |db| db.set_param(&cle, &cible.to_string_lossy()))?;
+        Ok(format!("Logo « {nom} » enregistré."))
+    }
+    .await;
+    resultat(&etat, &c, r, "/parametres")
+}
+
+pub async fn retire_logo(State(etat): State<App>, c: Connecte, Path(cle): Path<String>) -> Response {
+    let r = if ["logo", "logo2"].contains(&cle.as_str()) {
+        etat.db(Some(c.role()), |db| db.set_param(&cle, "")).map(|_| "Logo retiré.".to_string())
+    } else {
+        Err("Logo inconnu.".into())
+    };
+    resultat(&etat, &c, r, "/parametres")
+}
+
+/// Sauvegarde complète de la base, téléchargée (copie cohérente faite par SQLite).
+pub async fn sauvegarde(State(etat): State<App>, c: Connecte) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    let jour = chrono::Local::now().format("%Y-%m-%d");
+    let tmp = std::env::temp_dir().join(format!("gestion-location-{jour}-{}.sqlite", std::process::id()));
+    match etat.db(Some(c.role()), |db| db.backup_to(&tmp)) {
+        Ok(()) => {
+            let nom = std::env::temp_dir().join(format!("gestion-location-{jour}.sqlite"));
+            let _ = std::fs::rename(&tmp, &nom);
+            let rep = fichier(&nom, "application/vnd.sqlite3");
+            let _ = std::fs::remove_file(&nom);
+            rep
+        }
+        Err(e) => resultat(&etat, &c, Err(e), "/parametres"),
+    }
+}
+
+pub async fn importe(State(etat): State<App>, c: Connecte, m: Multipart) -> Response {
+    let r = async {
+        if c.role() != Role::Admin {
+            return Err("Import réservé aux administrateurs.".to_string());
+        }
+        let (champs, f) = lit_envoi(m).await?;
+        let (chemin, temporaire) = if champs.contains_key("serveur") {
+            (PathBuf::from(etat.db(None, |db| metier::charge_params(db)).get("source_excel").cloned().unwrap_or_default()), false)
+        } else {
+            let (_, octets) = f.ok_or("Choisissez le classeur Excel.")?;
+            if !crate::documents::ressemble_docx(&octets) {
+                return Err("Ce fichier n'est pas un classeur Excel récent (.xlsm / .xlsx).".into());
+            }
+            let p = std::env::temp_dir().join(format!("import-{}.xlsm", std::process::id()));
+            std::fs::write(&p, &octets).map_err(|e| e.to_string())?;
+            (p, true)
+        };
+        let role = c.role();
+        let etat2 = etat.clone();
+        let p2 = chemin.clone();
+        let r = tokio::task::spawn_blocking(move || etat2.db(Some(role), |db| crate::import::importe(db, &p2)))
+            .await
+            .map_err(|e| e.to_string())?;
+        if temporaire {
+            let _ = std::fs::remove_file(&chemin);
+        }
+        r.map(|b| {
+            format!(
+                "Import terminé : {} client(s), {} devis, {} facture(s), {} charge(s) ajoutés ({} ligne(s) illisible(s) ignorée(s)).",
+                b.clients, b.devis, b.factures, b.charges, b.ignores
+            )
+        })
+    }
+    .await;
+    resultat(&etat, &c, r, "/parametres")
+}
+
+#[derive(Deserialize)]
+pub struct FormHistorique {
+    dossier: String,
+}
+
+pub async fn historique(State(etat): State<App>, c: Connecte, Form(f): Form<FormHistorique>) -> Response {
+    let r = async {
+        if c.role() != Role::Admin {
+            return Err("Réservé aux administrateurs.".to_string());
+        }
+        let dossier = PathBuf::from(f.dossier.trim());
+        let role = c.role();
+        let etat2 = etat.clone();
+        tokio::task::spawn_blocking(move || {
+            etat2.db(Some(role), |db| {
+                db.set_param("dossier_historique", &dossier.to_string_lossy())?;
+                let p = metier::charge_params(db);
+                let modeles: Vec<PathBuf> = ["modele_contrat", "modele_facture", "modele_facture_acompte"].iter().map(|k| PathBuf::from(p.get(*k).cloned().unwrap_or_default())).collect();
+                crate::historique::reprend(db, &dossier, &modeles)
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|b| {
+            format!(
+                "Historique : {} fichier(s) parcouru(s), {} nouveau(x) — {} convention(s), {} facture(s), {} devis — {} relié(s) à un devis, {} sans numéro SMJB.",
+                b.fichiers, b.nouveaux, b.conventions, b.factures, b.devis, b.relies, b.sans_numero
+            )
+        })
+    }
+    .await;
+    resultat(&etat, &c, r, "/parametres")
+}
+
+// ================================================================== comptes
+
+fn choix_role(nom: &str, actuel: Role, desactive: bool) -> Markup {
+    html! {
+        select name=(nom) disabled[desactive] {
+            @for r in Role::TOUS { option value=(r.code()) selected[r == actuel] { (r.libelle()) } }
+        }
+    }
+}
+
+pub async fn comptes(State(etat): State<App>, c: Connecte) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "comptes") {
+        return r;
+    }
+    let (users, journal, minutes) = match etat.db(Some(c.role()), |db| -> Result<_, String> {
+        Ok((db.utilisateurs()?, db.journal_connexions(15), metier::verrou_minutes(&metier::charge_params(db))))
+    }) {
+        Ok(v) => v,
+        Err(e) => return super::erreur(&etat, &c, "comptes", &e),
+    };
+    page(
+        &etat,
+        &c,
+        "comptes",
+        "Comptes utilisateurs",
+        html! {
+            (titre("Comptes utilisateurs", "Qui peut se connecter, et avec quels droits. Les mots de passe sont chiffrés (Argon2)."))
+            div.carte {
+                h3 { "Rôles" }
+                ul { @for r in Role::TOUS { li { strong { (r.libelle()) } " : " span.gris { (r.description()) } } } }
+            }
+            table {
+                thead { tr { th { "Identifiant" } th { "Nom · rôle · actif" } th { "Dernière connexion" } th {} } }
+                tbody {
+                    @for u in &users {
+                        @let moi = u.id == c.user.id;
+                        tr {
+                            td.mono { strong { (u.login) } @if moi { span.gris { " (vous)" } } }
+                            td {
+                                form.ligne-tarif method="post" action={ "/comptes/" (u.id) } {
+                                    input name="nom" value=(u.nom) placeholder="Nom affiché";
+                                    (choix_role("role", u.role, false))
+                                    label.case { input type="checkbox" name="actif" value="1" checked[u.actif] disabled[moi]; "actif" }
+                                    @if moi { input type="hidden" name="actif" value="1"; }
+                                    button.petit type="submit" { "Enregistrer" }
+                                }
+                            }
+                            td.gris { (u.dernier_acces.clone().unwrap_or_else(|| "jamais".into())) }
+                            td { div.actions-ligne {
+                                (bouton_post(&format!("/comptes/{}/mot-de-passe", u.id), "Nouveau mot de passe", "petit", Some(&format!("Donner un nouveau mot de passe provisoire à « {} » ?", u.login))))
+                                @if !moi { (bouton_post(&format!("/comptes/{}/supprimer", u.id), "Supprimer", "petit danger", Some(&format!("Supprimer le compte « {} » ?", u.login)))) }
+                            } }
+                        }
+                    }
+                }
+            }
+            div.deux-colonnes {
+                div.carte {
+                    h3 { "Ajouter un compte" }
+                    form method="post" action="/comptes" {
+                        div.grille2 {
+                            label { "Identifiant" input name="login" required autocomplete="off"; }
+                            label { "Nom affiché" input name="nom"; }
+                            label { "Mot de passe provisoire" input type="password" name="mdp" required autocomplete="new-password"; }
+                            label { "Rôle" (choix_role("role", Role::Gestion, false)) }
+                        }
+                        p.aide { "Au moins " (MDP_MIN) " caractères, avec lettres et chiffres. La personne pourra le changer dans « Mon compte »." }
+                        button.principal type="submit" { "Créer le compte" }
+                    }
+                }
+                div.carte {
+                    h3 { "Sécurité" }
+                    form.barre method="post" action="/comptes/verrou" {
+                        span { "Déconnexion après" }
+                        input.court name="minutes" value=(minutes) inputmode="numeric";
+                        span { "minutes sans activité (0 = jamais)" }
+                        button.petit type="submit" { "Enregistrer" }
+                    }
+                    p.gris { "Après " (ESSAIS_MAX) " essais manqués en " (BLOCAGE_MINUTES) " minutes, un compte est bloqué " (BLOCAGE_MINUTES) " minutes." }
+                    h3 { "Dernières connexions" }
+                    ul.journal {
+                        @for (login, quand, ok) in &journal {
+                            li class=(if *ok { "vert" } else { "rouge" }) { (if *ok { "✔ " } else { "✖ " }) span.mono { (quand) } " " (login) }
+                        }
+                    }
+                }
+            }
+        },
+    )
+    .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct FormCompte {
+    #[serde(default)]
+    nom: String,
+    role: String,
+    actif: Option<String>,
+}
+
+pub async fn modifie_compte(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Form(f): Form<FormCompte>) -> Response {
+    let actif = f.actif.is_some() || id == c.user.id;
+    let r = etat.db(Some(c.role()), |db| db.modifie_utilisateur(id, &f.nom, Role::depuis(&f.role), actif)).map(|_| "Compte mis à jour.".to_string());
+    resultat(&etat, &c, r, "/comptes")
+}
+
+#[derive(Deserialize)]
+pub struct FormNouveau {
+    login: String,
+    #[serde(default)]
+    nom: String,
+    mdp: String,
+    role: String,
+}
+
+pub async fn cree_compte(State(etat): State<App>, c: Connecte, Form(f): Form<FormNouveau>) -> Response {
+    let r = etat
+        .db(Some(c.role()), |db| db.cree_utilisateur(&f.login, &f.nom, &f.mdp, Role::depuis(&f.role)))
+        .map(|_| format!("Compte « {} » créé. Communiquez-lui son mot de passe provisoire : il pourra le changer dans « Mon compte ».", f.login.trim().to_lowercase()));
+    resultat(&etat, &c, r, "/comptes")
+}
+
+pub async fn nouveau_mdp(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {
+    let mdp = metier::mot_de_passe_provisoire();
+    let r = etat.db(Some(c.role()), |db| -> Result<String, String> {
+        let login = db.utilisateurs()?.into_iter().find(|u| u.id == id).map(|u| u.login).ok_or("Ce compte n'existe plus.")?;
+        db.change_mdp(id, None, &mdp)?;
+        Ok(format!("Nouveau mot de passe provisoire de « {login} » : {mdp} — à lui communiquer ; il pourra le changer dans « Mon compte »."))
+    });
+    resultat(&etat, &c, r, "/comptes")
+}
+
+pub async fn supprime_compte(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {
+    let r = if id == c.user.id {
+        Err("Vous ne pouvez pas supprimer votre propre compte.".to_string())
+    } else {
+        etat.db(Some(c.role()), |db| db.supprime_utilisateur(id)).map(|_| "Compte supprimé.".to_string())
+    };
+    resultat(&etat, &c, r, "/comptes")
+}
+
+#[derive(Deserialize)]
+pub struct FormVerrou {
+    minutes: String,
+}
+
+pub async fn verrou(State(etat): State<App>, c: Connecte, Form(f): Form<FormVerrou>) -> Response {
+    let r = match f.minutes.trim().parse::<u64>() {
+        Ok(m) if m <= 24 * 60 => etat.db(Some(c.role()), |db| db.set_param("verrou_minutes", &m.to_string())).map(|_| "Délai de déconnexion enregistré.".to_string()),
+        _ => Err("Nombre de minutes attendu (0 à 1440).".into()),
+    };
+    resultat(&etat, &c, r, "/comptes")
+}

@@ -1,9 +1,6 @@
 //! Gestion des locations — application web (devis, factures, contrats).
 //! Le serveur écoute sur GESTION_LOCATION_ADRESSE (par défaut 0.0.0.0:9080).
 
-// Version web en cours : une partie du code métier (lots, charges, import…) attend ses écrans.
-#![allow(dead_code)]
-
 mod comptes;
 mod db;
 mod demo;

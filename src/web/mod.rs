@@ -7,6 +7,7 @@ mod contrats;
 mod devis;
 mod factures;
 mod lots;
+mod reglages;
 mod tableau;
 
 use crate::comptes::{Role, Utilisateur};
@@ -132,6 +133,22 @@ pub fn routes(etat: App) -> Router {
         .route("/lots", get(lots::ecran).post(lots::lance))
         .route("/lots/etat", get(lots::etat))
         .route("/lots/arreter", post(lots::arrete))
+        .route("/tarifs", get(reglages::tarifs).post(reglages::enregistre_tarif))
+        .route("/tarifs/regles", post(reglages::enregistre_regles))
+        .route("/tarifs/{cat}/{code}/supprimer", post(reglages::supprime_tarif))
+        .route("/motifs", post(reglages::enregistre_motif))
+        .route("/parametres", get(reglages::parametres))
+        .route("/parametres/textes", post(reglages::enregistre_textes))
+        .route("/parametres/logo/{cle}", post(reglages::envoie_logo))
+        .route("/parametres/logo/{cle}/retirer", post(reglages::retire_logo))
+        .route("/parametres/sauvegarde", get(reglages::sauvegarde))
+        .route("/parametres/import", post(reglages::importe))
+        .route("/parametres/historique", post(reglages::historique))
+        .route("/comptes", get(reglages::comptes).post(reglages::cree_compte))
+        .route("/comptes/verrou", post(reglages::verrou))
+        .route("/comptes/{id}", post(reglages::modifie_compte))
+        .route("/comptes/{id}/mot-de-passe", post(reglages::nouveau_mdp))
+        .route("/comptes/{id}/supprimer", post(reglages::supprime_compte))
         .layer(axum::extract::DefaultBodyLimit::max(30 * 1024 * 1024))
         .with_state(etat)
 }
@@ -218,9 +235,9 @@ const PAGES: [(&str, &str, &str, bool); 12] = [
     ("recettes", "Recettes par année", "/recettes", true),
     ("charges", "Charges", "/charges", true),
     ("bilan", "Bilan & prévisionnel", "/bilan", true),
-    ("tarifs", "Tarifs & motifs", "", false),
-    ("parametres", "Paramètres", "", false),
-    ("comptes", "Comptes utilisateurs", "", false),
+    ("tarifs", "Tarifs & motifs", "/tarifs", true),
+    ("parametres", "Paramètres", "/parametres", true),
+    ("comptes", "Comptes utilisateurs", "/comptes", true),
 ];
 
 fn tete(titre: &str) -> Markup {
@@ -406,6 +423,10 @@ async fn logo(State(etat): State<App>) -> Response {
 }
 
 
+/// Les tests qui changent des variables d'environnement passent l'un après l'autre.
+#[cfg(test)]
+pub static ENV_TESTS: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,6 +530,7 @@ mod tests {
         assert_eq!(x.total, 2200.0 + 600.5);
         assert!(x.date_signature.is_some(), "accepté : signature datée du jour");
         // PDF téléchargé
+        let _env = ENV_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var("GESTION_LOCATION_SORTIE", std::env::temp_dir().join("gl-tests-docs"));
         let (st, h, _) = envoie(&r, Request::get(format!("/devis/{id}/pdf")).header("cookie", &c).body(Body::empty()).unwrap()).await;
         assert_eq!(st, StatusCode::OK);
@@ -573,6 +595,7 @@ mod tests_etape2 {
 
     #[tokio::test]
     async fn factures_contrats_et_tableau() {
+        let _env = ENV_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("gl-etape2-{}", std::process::id()));
         std::env::set_var("GESTION_LOCATION_DB", dir.join("donnees").join("x.sqlite"));
         let mut db = Db::memory().unwrap();
@@ -743,6 +766,109 @@ mod tests_etape3 {
         let n = etat.db(None, |db| db.charges().unwrap().len());
         envoie(&r, Request::post("/charges").header("cookie", &cl).header("content-type", "application/x-www-form-urlencoded").body(Body::from(format!("jour={an}-01-01&intitule=X&montant=10&label=Autre"))).unwrap()).await;
         assert_eq!(etat.db(None, |db| db.charges().unwrap().len()), n);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod tests_etape4 {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    async fn envoie(r: &Router, req: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let rep = r.clone().oneshot(req).await.unwrap();
+        let (st, h) = (rep.status(), rep.headers().clone());
+        (st, h, rep.into_body().collect().await.unwrap().to_bytes().to_vec())
+    }
+
+    async fn session(r: &Router, l: &str, m: &str) -> String {
+        let req = Request::post("/connexion").header("content-type", "application/x-www-form-urlencoded").body(Body::from(format!("login={l}&mdp={}", m.replace('#', "%23")))).unwrap();
+        let (_, h, _) = envoie(r, req).await;
+        h.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string()
+    }
+
+    fn post(ck: &str, u: &str, c: &str) -> Request<Body> {
+        Request::post(u).header("cookie", ck).header("content-type", "application/x-www-form-urlencoded").body(Body::from(c.to_string())).unwrap()
+    }
+
+    fn png() -> Vec<u8> {
+        let mut v = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(4, 4, image::Rgb([140, 31, 41])).write_to(&mut v, image::ImageFormat::Png).unwrap();
+        v.into_inner()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn tarifs_parametres_et_comptes() {
+        let _env = ENV_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gl-etape4-{}", std::process::id()));
+        std::env::set_var("GESTION_LOCATION_DB", dir.join("x.sqlite"));
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        db.role = Some(Role::Admin);
+        db.cree_utilisateur("assistante", "", "Gestion#2026", Role::Gestion).unwrap();
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let admin = session(&r, crate::demo::LOGIN, crate::demo::MDP).await;
+        let gestion = session(&r, "assistante", "Gestion#2026").await;
+
+        // tarifs : l'administrateur modifie, la gestion ne peut pas
+        envoie(&r, post(&admin, "/tarifs", "categorie=studio&code=1&libelle=1+jour&prix=1300")).await;
+        envoie(&r, post(&gestion, "/tarifs", "categorie=studio&code=1&libelle=1+jour&prix=1")).await;
+        let prix = etat.db(None, |db| db.tarifs().unwrap().into_iter().find(|t| t.categorie == "studio" && t.code == 1.0).unwrap().prix);
+        assert_eq!(prix, 1300.0);
+        envoie(&r, post(&admin, "/tarifs", "categorie=reunion&code=0%2C5&libelle=Demi&prix=130")).await;
+        assert!(etat.db(None, |db| db.tarifs().unwrap().iter().any(|t| t.categorie == "reunion" && t.code == 0.5 && t.prix == 130.0)));
+        envoie(&r, post(&admin, "/tarifs/regles", "prix_tapis=250&surtaxe_unite=100&remise_unite=100&acompte_pct=30&validite_mois=3&delai_paiement=30")).await;
+        assert_eq!(etat.db(None, |db| db.param("acompte_pct")).as_deref(), Some("30"));
+        envoie(&r, post(&admin, "/motifs", "code=114&fr=Atelier&de=Werkstatt")).await;
+        assert!(etat.db(None, |db| db.motifs().unwrap().iter().any(|m| m.code == 114 && m.de == "Werkstatt")));
+
+        // paramètres : réservés à l'administrateur
+        let (_, _, b) = envoie(&r, Request::get("/parametres").header("cookie", &gestion).body(Body::empty()).unwrap()).await;
+        assert!(String::from_utf8_lossy(&b).contains("Réservé aux administrateurs"));
+        envoie(&r, post(&admin, "/parametres/textes", "etab_nom=Studio+Test&nom_lieu=Salle+Test&ville=Wien&expediteur=A%0D%0AB&conditions=&tva=&pied=Pied&banque=&iban=AT00&bic=")).await;
+        assert_eq!(etat.db(None, |db| db.param("expediteur")).as_deref(), Some("A\nB"));
+        // logo envoyé, puis servi
+        let b = "----x";
+        let mut corps = format!("--{b}\r\nContent-Disposition: form-data; name=\"fichier\"; filename=\"logo.png\"\r\nContent-Type: image/png\r\n\r\n").into_bytes();
+        corps.extend(png());
+        corps.extend(format!("\r\n--{b}--\r\n").as_bytes());
+        envoie(&r, Request::post("/parametres/logo/logo").header("cookie", &admin).header("content-type", format!("multipart/form-data; boundary={b}")).body(Body::from(corps)).unwrap()).await;
+        let (st, h, _) = envoie(&r, Request::get("/logo").body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(h.get(header::CONTENT_TYPE).unwrap(), "image/png");
+        // sauvegarde téléchargée
+        let (st, _, b) = envoie(&r, Request::get("/parametres/sauvegarde").header("cookie", &admin).body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(b.starts_with(b"SQLite format 3"));
+        let (_, _, b) = envoie(&r, Request::get("/parametres/sauvegarde").header("cookie", &gestion).body(Body::empty()).unwrap()).await;
+        assert!(!b.starts_with(b"SQLite"));
+
+        // comptes : création, rôle, nouveau mot de passe, dernier administrateur protégé, suppression
+        envoie(&r, post(&admin, "/comptes", "login=Benevole&nom=B&mdp=Benevole%232026&role=lecture")).await;
+        let u = etat.db(None, |db| db.utilisateurs().unwrap().into_iter().find(|u| u.login == "benevole").unwrap());
+        assert_eq!(u.role, Role::Lecture);
+        envoie(&r, post(&admin, &format!("/comptes/{}", u.id), "nom=Bénévole&role=gestion&actif=1")).await;
+        assert_eq!(etat.db(None, |db| db.utilisateurs().unwrap().into_iter().find(|x| x.id == u.id).unwrap().role), Role::Gestion);
+        envoie(&r, post(&admin, &format!("/comptes/{}/mot-de-passe", u.id), "")).await;
+        assert!(etat.db(None, |db| db.connexion("benevole", "Benevole#2026")).is_err(), "ancien mot de passe remplacé");
+        let moi = etat.db(None, |db| db.utilisateurs().unwrap().into_iter().find(|x| x.login == crate::demo::LOGIN).unwrap().id);
+        envoie(&r, post(&admin, &format!("/comptes/{moi}"), "nom=D&role=gestion")).await;
+        assert_eq!(etat.db(None, |db| db.utilisateurs().unwrap().into_iter().find(|x| x.id == moi).unwrap().role), Role::Admin, "dernier administrateur");
+        envoie(&r, post(&admin, &format!("/comptes/{}/supprimer", u.id), "")).await;
+        assert!(!etat.db(None, |db| db.utilisateurs().unwrap().iter().any(|x| x.login == "benevole")));
+        envoie(&r, post(&gestion, "/comptes", "login=pirate&mdp=Pirate%232026&role=admin")).await;
+        assert!(!etat.db(None, |db| db.utilisateurs().unwrap().iter().any(|x| x.login == "pirate")));
+        // compte désactivé : session fermée
+        let ass = etat.db(None, |db| db.utilisateurs().unwrap().into_iter().find(|x| x.login == "assistante").unwrap().id);
+        envoie(&r, post(&admin, &format!("/comptes/{ass}"), "nom=&role=gestion")).await;
+        let (st, h, _) = envoie(&r, Request::get("/devis").header("cookie", &gestion).body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::SEE_OTHER);
+        assert!(h.get(header::LOCATION).unwrap().to_str().unwrap().contains("desactive"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

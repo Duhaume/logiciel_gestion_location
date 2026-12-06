@@ -328,11 +328,6 @@ impl Donnees {
             ("Non fait", "rouge")
         }
     }
-
-    /// Minutes d'inactivité avant le verrouillage automatique (0 = jamais).
-    pub fn verrou_minutes(&self) -> u64 {
-        verrou_minutes(&self.params)
-    }
 }
 
 pub fn etablissement(params: &BTreeMap<String, String>) -> String {
