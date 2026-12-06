@@ -37,14 +37,10 @@ cargo build --release        # programme : target/release/logiciel_gestion_locat
 cargo test                   # tests
 ```
 
-### Docker
+### Docker (depuis un navigateur)
 
-* Sur un ordinateur (fenêtre) : `docker compose up --build` — voir [DOCKER.md](DOCKER.md).
-* Sur un serveur, accessible depuis un navigateur avec HTTPS et mots de passe :
-  `docker compose -f docker-compose.web.yml up -d --build` — voir [SECURITE.md](SECURITE.md).
-
-Les images sont aussi publiées automatiquement sur le registre GitHub (`ghcr.io/<compte>/logiciel_gestion_location` et
-`ghcr.io/<compte>/logiciel_gestion_location_web`).
+Sur un serveur sans écran : `docker compose up -d --build`, puis `http://<serveur>:9080/` — voir [DOCKER.md](DOCKER.md).
+L'image est aussi publiée automatiquement sur le registre GitHub (`ghcr.io/<compte>/logiciel_gestion_location`).
 
 ## Premiers pas
 

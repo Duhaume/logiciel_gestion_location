@@ -1,11 +1,31 @@
 # Gestion des locations dans Docker
 
-L'application est une fenêtre de bureau : Docker la fait tourner dans un conteneur et l'affiche sur
-l'écran de l'ordinateur. Les données restent sur l'ordinateur, dans des dossiers partagés.
+L'application tourne dans un écran virtuel à l'intérieur du conteneur et s'utilise **depuis un navigateur**
+(noVNC), en HTTP sur le port **9080**. Aucun écran n'est nécessaire sur la machine hôte.
+
+## Installation
+
+```sh
+cd logiciel_gestion_location             # le dossier du dépôt
+cp .env.exemple .env                     # puis choisir VNC_MOT_DE_PASSE (8 caractères)
+mkdir -p donnees documents
+sudo chown -R 1000:1000 donnees documents   # l'application tourne avec l'utilisateur 1000
+docker compose up -d --build
+```
+
+Ouvrir ensuite `http://<adresse-du-serveur>:9080/` : mot de passe noVNC, puis connexion à l'application
+(au premier lancement : création du compte administrateur).
+
+* Autre port : `PORT=8080` dans `.env`.
+* Image déjà prête (publiée par GitHub) au lieu de la construire : `IMAGE=ghcr.io/<compte>/logiciel_gestion_location:latest`
+  dans `.env`, puis `docker compose pull && docker compose up -d`.
+* Image plus petite sans LibreOffice : `docker compose build --build-arg LIBREOFFICE=0`
+  (les modèles devront alors être en .docx).
+* Taille de l'écran virtuel : `ECRAN_LARGEUR` / `ECRAN_HAUTEUR` (par défaut 1360 × 860).
 
 ## Dossiers partagés
 
-| Dans l'ordinateur | Dans le conteneur | Contenu |
+| Sur le serveur | Dans le conteneur | Contenu |
 |---|---|---|
 | `donnees/` | `/data` | la base de données (à sauvegarder) |
 | `modeles/` (ou `DOSSIER_MODELES`) | `/docs` | vos modèles Word : Convention Type, Facture Accompte, Modèle factures |
@@ -13,23 +33,8 @@ l'écran de l'ordinateur. Les données restent sur l'ordinateur, dans des dossie
 | dossier `HISTORIQUE` | `/historique` | anciennes conventions et factures à reprendre |
 | dossier `DOSSIER_EXCEL` | `/import` | le dossier qui contient `Logiciel 24-26.xlsm` |
 
-## Lancer (Linux)
-
-```sh
-cd logiciel_gestion_location        # le dossier du dépôt
-mkdir -p donnees documents
-xhost +local:            # autorise le conteneur à ouvrir une fenêtre
-HISTORIQUE="/chemin/vers/anciennes conventions et factures" \
-DOSSIER_EXCEL="/chemin/vers/le dossier du classeur" \
-docker compose up --build
-```
-
-## Lancer (Windows)
-
-Avec Docker Desktop et WSL 2 (WSLg affiche les fenêtres Linux) : ouvrir un terminal Ubuntu (WSL),
-aller dans le dossier du dépôt et lancer les mêmes commandes (sans `xhost`).
-Les dossiers Windows se trouvent sous `/mnt/c/…`, par exemple
-`DOSSIER_EXCEL="/mnt/c/Users/…/Documents/classeur"`.
+Les documents créés restent dans `documents/` sur le serveur (le bouton « Ouvrir » de l'application ne fait
+rien dans Docker). Pour les récupérer depuis un autre poste, partager ce dossier (Samba, NAS, Nextcloud…).
 
 ## Reprendre l'historique (même les années précédentes)
 
@@ -42,16 +47,7 @@ Les dossiers Windows se trouvent sous `/mnt/c/…`, par exemple
 
 Les deux opérations peuvent être relancées : rien n'est importé deux fois.
 
-## Remarques
+## Sécurité
 
-* Les fichiers créés s'ouvrent avec le bouton « Ouvrir » seulement hors Docker ; dans Docker ils sont
-  dans `documents/`.
-* Image déjà prête (publiée par GitHub) au lieu de la construire : `IMAGE_BUREAU=ghcr.io/<compte>/logiciel_gestion_location:latest`
-  dans `.env`, puis `docker compose pull && docker compose up`.
-* Pour une image plus petite sans LibreOffice : `docker compose build --build-arg LIBREOFFICE=0`
-  (les modèles devront alors être en .docx).
-
-## Accès par internet
-
-Pour utiliser l'application depuis un navigateur, à distance et protégée (HTTPS, mot de passe, comptes
-utilisateurs avec droits) : voir **SECURITE.md** et `docker-compose.web.yml`.
+Le trafic n'est **pas chiffré** (HTTP). À utiliser sur le réseau local ou à travers un VPN ; ne pas ouvrir le
+port 9080 sur internet. Voir [SECURITE.md](SECURITE.md).

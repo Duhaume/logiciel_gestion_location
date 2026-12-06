@@ -21,36 +21,20 @@
 * **Verrouillage automatique** après 30 minutes sans activité (réglable dans Comptes utilisateurs).
 * « 🔑 Mon compte » (en bas du menu) : chacun change son mot de passe (l'ancien est demandé).
 
-## 2. Mettre l'application sur internet (serveur)
+## 2. Accès depuis un navigateur (Docker)
 
-L'application est un logiciel de bureau ; sur un serveur, elle tourne dans un écran virtuel affiché **dans le
-navigateur** (noVNC). Trois barrières successives :
+Dans Docker, l'application tourne dans un écran virtuel affiché **dans le navigateur** (noVNC), en HTTP sur le
+port 9080 (voir [DOCKER.md](DOCKER.md)). Deux barrières :
 
-1. **HTTPS** automatique (Caddy + Let's Encrypt) et un **premier identifiant/mot de passe** du navigateur ;
-2. le **mot de passe de l'écran à distance** (noVNC) ;
-3. la **connexion à l'application** avec son compte et ses droits.
-
-Les devis, factures et contrats créés sont téléchargeables à l'adresse `https://votre-domaine/fichiers/`
-(derrière la même protection).
-
-### Installation sur le serveur
-
-```sh
-cd logiciel_gestion_location          # le dossier du dépôt (avec vos modèles Word dans modeles/)
-cp .env.exemple .env          # puis remplir DOMAINE, ACCES_*, VNC_MOT_DE_PASSE
-docker run --rm caddy:2 caddy hash-password --plaintext 'mot de passe du navigateur'   # → ACCES_MDP_HASH
-mkdir -p donnees documents
-docker compose -f docker-compose.web.yml up -d --build
-```
-
-Le nom de domaine doit pointer vers le serveur, et les ports 80 et 443 doivent être ouverts. Ouvrez ensuite
-`https://votre-domaine` : navigateur → mot de passe noVNC → écran de connexion de l'application.
+1. le **mot de passe de l'écran à distance** (noVNC, 8 caractères : VNC n'utilise que les 8 premiers) ;
+2. la **connexion à l'application** avec son compte et ses droits.
 
 ### À savoir
 
+* **HTTP non chiffré** : le trafic peut être lu sur le réseau. Utilisez l'application sur le réseau local ou à
+  travers un VPN (WireGuard, OpenVPN…) ; **n'ouvrez pas le port 9080 sur internet**. Pour un accès direct par
+  internet, placez un reverse proxy HTTPS avec authentification devant (Caddy, Nginx Proxy Manager…).
 * **Un seul écran partagé** : si deux personnes se connectent en même temps, elles voient et pilotent le même
-  écran. C'est adapté à un usage par une personne à la fois (bureau + télétravail), pas à plusieurs utilisateurs
-  simultanés. Pour du vrai multi-utilisateur simultané, il faudrait une version web de l'application.
-* Ne publiez jamais le port 6080 directement : passez toujours par Caddy (c'est ce que fait le fichier fourni).
+  écran. C'est adapté à un usage par une personne à la fois, pas à plusieurs utilisateurs simultanés.
 * Sauvegardez régulièrement le dossier `donnees/` (la base) et `documents/`.
-* Le fichier `.env` contient des secrets : ne le partagez pas.
+* Le fichier `.env` contient le mot de passe noVNC : ne le partagez pas.

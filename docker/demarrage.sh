@@ -3,11 +3,21 @@
 # L'application est relancée automatiquement si on ferme sa fenêtre.
 set -eu
 
-: "${VNC_MOT_DE_PASSE:?Définissez VNC_MOT_DE_PASSE (8 caractères au moins) dans le fichier .env}"
+: "${VNC_MOT_DE_PASSE:?Définissez VNC_MOT_DE_PASSE (8 caractères) dans le fichier .env}"
 if [ "${#VNC_MOT_DE_PASSE}" -lt 8 ]; then
-  echo "VNC_MOT_DE_PASSE doit faire au moins 8 caractères." >&2
+  echo "VNC_MOT_DE_PASSE doit faire 8 caractères (le protocole VNC n'utilise que les 8 premiers)." >&2
   exit 1
 fi
+
+# Les dossiers partagés doivent appartenir à l'utilisateur 1000 du conteneur.
+for d in /data /documents; do
+  if [ ! -w "$d" ]; then
+    echo "Le dossier $d n'est pas accessible en écriture." >&2
+    echo "Sur la machine hôte, dans le dossier du dépôt : sudo chown -R 1000:1000 donnees documents" >&2
+    exit 1
+  fi
+done
+
 LARGEUR="${ECRAN_LARGEUR:-1360}"
 HAUTEUR="${ECRAN_HAUTEUR:-860}"
 

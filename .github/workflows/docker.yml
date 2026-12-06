@@ -1,8 +1,7 @@
-# Images Docker publiées sur le registre GitHub (ghcr.io) :
-#   ghcr.io/<compte>/logiciel_gestion_location       (version bureau,     docker-compose.yml)
-#   ghcr.io/<compte>/logiciel_gestion_location_web   (version navigateur, docker-compose.web.yml)
+# Image Docker publiée sur le registre GitHub (ghcr.io) :
+#   ghcr.io/<compte>/logiciel_gestion_location   (accès par navigateur, docker-compose.yml)
 # À chaque envoi sur main (étiquette « latest ») et à chaque version v* (étiquette du numéro).
-name: Images Docker
+name: Image Docker
 
 on:
   push:
@@ -16,13 +15,6 @@ permissions:
 
 jobs:
   image:
-    strategy:
-      matrix:
-        include:
-          - nom: logiciel_gestion_location
-            fichier: Dockerfile
-          - nom: logiciel_gestion_location_web
-            fichier: Dockerfile.web
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +30,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.nom }}
+          images: ghcr.io/${{ github.repository_owner }}/logiciel_gestion_location
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
@@ -47,9 +39,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ matrix.fichier }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.nom }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.nom }}
+          cache-from: type=gha,scope=logiciel_gestion_location
+          cache-to: type=gha,mode=max,scope=logiciel_gestion_location
