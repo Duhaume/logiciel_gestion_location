@@ -2,7 +2,10 @@
 
 mod clients;
 mod connexion;
+mod contrats;
 mod devis;
+mod factures;
+mod tableau;
 
 use crate::comptes::{Role, Utilisateur};
 use crate::db::Db;
@@ -79,7 +82,7 @@ impl Etat {
 
 pub fn routes(etat: App) -> Router {
     Router::new()
-        .route("/", get(|| async { Redirect::to("/devis") }))
+        .route("/", get(tableau::ecran))
         .route("/htmx.min.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript"), (header::CACHE_CONTROL, "max-age=86400")], HTMX) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css"), (header::CACHE_CONTROL, "no-cache")], STYLE) }))
         .route("/logo", get(logo))
@@ -100,6 +103,20 @@ pub fn routes(etat: App) -> Router {
         .route("/devis/{id}/pdf", get(devis::pdf))
         .route("/devis/{id}/statut", post(devis::statut))
         .route("/devis/{id}/supprimer", get(devis::confirme_suppression).post(devis::supprime))
+        .route("/devis/{id}/facture", post(factures::cree))
+        .route("/factures", get(factures::liste))
+        .route("/factures/{id}/pdf", get(factures::pdf))
+        .route("/factures/{id}/word", get(factures::word).post(factures::remplace_word))
+        .route("/factures/{id}/statut", post(factures::statut))
+        .route("/documents/{id}", get(factures::document))
+        .route("/modeles/{cle}", post(contrats::envoie_modele))
+        .route("/contrats", get(contrats::ecran))
+        .route("/contrats/generer", post(contrats::genere))
+        .route("/contrats/{id}/pdf", get(contrats::pdf))
+        .route("/contrats/{id}/word", get(contrats::word).post(contrats::remplace_word))
+        .route("/contrats/{id}/statut", post(contrats::statut))
+        .route("/contrats/{id}/supprimer", post(contrats::supprime))
+        .layer(axum::extract::DefaultBodyLimit::max(30 * 1024 * 1024))
         .with_state(etat)
 }
 
@@ -176,11 +193,11 @@ impl FromRequestParts<App> for Connecte {
 // ------------------------------------------------------------------ mise en page
 
 const PAGES: [(&str, &str, &str, bool); 12] = [
-    ("tableau", "Tableau de bord", "/", false),
+    ("tableau", "Tableau de bord", "/", true),
     ("clients", "Dossier clients", "/clients", true),
     ("devis", "Devis", "/devis", true),
-    ("factures", "Factures", "", false),
-    ("contrats", "Contrats", "", false),
+    ("factures", "Factures", "/factures", true),
+    ("contrats", "Contrats", "/contrats", true),
     ("lots", "Créer en lot", "", false),
     ("recettes", "Recettes par année", "", false),
     ("charges", "Charges", "", false),
@@ -274,8 +291,54 @@ pub fn non_trouve(etat: &App, c: &Connecte, actif: &str) -> Response {
     r
 }
 
+/// Bouton qui envoie une action (POST), avec confirmation facultative.
+pub fn bouton_post(action: &str, texte: &str, classe: &str, confirmation: Option<&str>) -> Markup {
+    let conf = confirmation.map(|q| format!("return confirm('{}')", q.replace('\\', "").replace('\'', "’")));
+    html! {
+        form.en-ligne method="post" action=(action) onsubmit=[conf] {
+            button type="submit" class=(classe) { (texte) }
+        }
+    }
+}
+
+/// Lien de téléchargement automatique (`?dl=…`) : seulement vers nos propres fichiers.
+pub fn telechargement(dl: Option<&str>) -> Markup {
+    let ok = dl.filter(|u| {
+        (u.starts_with("/factures/") || u.starts_with("/contrats/") || u.starts_with("/devis/"))
+            && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '/')
+    });
+    html! { @if let Some(u) = ok { iframe hidden src=(u) {} } }
+}
+
+/// Lit un envoi de fichier : champs texte et premier fichier (nom, octets).
+pub async fn lit_envoi(mut m: axum::extract::Multipart) -> Result<(HashMap<String, String>, Option<(String, Vec<u8>)>), String> {
+    let mut champs = HashMap::new();
+    let mut fichier = None;
+    while let Some(f) = m.next_field().await.map_err(|e| format!("Envoi interrompu : {e}"))? {
+        let nom = f.name().unwrap_or("").to_string();
+        match f.file_name().map(|s| s.to_string()) {
+            Some(nf) if !nf.is_empty() => {
+                let octets = f.bytes().await.map_err(|e| format!("Envoi interrompu : {e}"))?;
+                if fichier.is_none() && !octets.is_empty() {
+                    fichier = Some((nf, octets.to_vec()));
+                }
+            }
+            _ => {
+                champs.insert(nom, f.text().await.unwrap_or_default());
+            }
+        }
+    }
+    Ok((champs, fichier))
+}
+
 /// Téléchargement d'un fichier créé (PDF…).
 pub fn fichier(chemin: &std::path::Path, type_mime: &'static str) -> Response {
+    let type_mime = match chemin.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        Some("doc") => "application/msword",
+        Some("pdf") => "application/pdf",
+        _ => type_mime,
+    };
     match std::fs::read(chemin) {
         Ok(octets) => {
             let nom = chemin.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "document".into());
@@ -425,5 +488,134 @@ mod tests {
         });
         envoie(&r, post(&format!("/devis/{vieux}/supprimer"), &c, "")).await;
         assert!(etat.db(None, |db| db.devis_list().unwrap().iter().any(|x| x.id == vieux)));
+    }
+}
+
+#[cfg(test)]
+mod tests_etape2 {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    /// Petit document Word avec deux champs {{…}}.
+    fn docx_minimal() -> Vec<u8> {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
+            z.start_file("[Content_Types].xml", o).unwrap();
+            z.write_all(br#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#).unwrap();
+            z.start_file("_rels/.rels", o).unwrap();
+            z.write_all(br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#).unwrap();
+            z.start_file("word/document.xml", o).unwrap();
+            z.write_all(br#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Convention avec {{Associationent}} pour {{Prix}} euros.</w:t></w:r></w:p></w:body></w:document>"#).unwrap();
+            z.finish().unwrap();
+        }
+        buf.into_inner()
+    }
+
+    async fn envoie(r: &Router, req: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let rep = r.clone().oneshot(req).await.unwrap();
+        let (st, h) = (rep.status(), rep.headers().clone());
+        (st, h, rep.into_body().collect().await.unwrap().to_bytes().to_vec())
+    }
+
+    fn texte(b: &[u8]) -> String {
+        String::from_utf8_lossy(b).to_string()
+    }
+
+    fn multipart(uri: &str, cookie: &str, champs: &[(&str, &str)], fichier: (&str, &[u8])) -> Request<Body> {
+        let b = "----limite42";
+        let mut corps: Vec<u8> = vec![];
+        for (k, v) in champs {
+            corps.extend(format!("--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+        }
+        corps.extend(format!("--{b}\r\nContent-Disposition: form-data; name=\"fichier\"; filename=\"{}\"\r\nContent-Type: application/octet-stream\r\n\r\n", fichier.0).as_bytes());
+        corps.extend(fichier.1);
+        corps.extend(format!("\r\n--{b}--\r\n").as_bytes());
+        Request::post(uri).header("cookie", cookie).header("content-type", format!("multipart/form-data; boundary={b}")).body(Body::from(corps)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn factures_contrats_et_tableau() {
+        let dir = std::env::temp_dir().join(format!("gl-etape2-{}", std::process::id()));
+        std::env::set_var("GESTION_LOCATION_DB", dir.join("donnees").join("x.sqlite"));
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        db.set_param("dossier_documents", &dir.join("documents").to_string_lossy()).unwrap();
+        db.set_param("modele_facture", "").unwrap();
+        db.set_param("modele_facture_acompte", "").unwrap();
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let corps = format!("login={}&mdp={}", crate::demo::LOGIN, crate::demo::MDP.replace('#', "%23"));
+        let (_, h, _) = envoie(&r, Request::post("/connexion").header("content-type", "application/x-www-form-urlencoded").body(Body::from(corps)).unwrap()).await;
+        let ck = h.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+        let get = |u: &str| Request::get(u).header("cookie", &ck).body(Body::empty()).unwrap();
+        let post = |u: &str, c: &str| Request::post(u).header("cookie", &ck).header("content-type", "application/x-www-form-urlencoded").body(Body::from(c.to_string())).unwrap();
+
+        // tableau de bord
+        let (st, _, b) = envoie(&r, get("/")).await;
+        assert_eq!(st, StatusCode::OK);
+        let t = texte(&b);
+        assert!(t.contains("À venir") && t.contains("À payer") && t.contains("À suivre"));
+
+        // devis accepté sans facture (Ensemble Vocal Aurore, SMJB-1-…-11 à venir)
+        let x = etat.db(None, |db| {
+            let d = crate::metier::Donnees::charge(db).unwrap();
+            d.devis.iter().find(|x| d.facture_sum(x.id, None) < 0.01 && !d.verrouille(x) && x.premier_jour().unwrap() >= d.today).unwrap().clone()
+        });
+        let (st, h, _) = envoie(&r, post(&format!("/devis/{}/facture", x.id), "genre=acompte")).await;
+        assert_eq!(st, StatusCode::SEE_OTHER);
+        let loc = h.get(header::LOCATION).unwrap().to_str().unwrap().to_string();
+        assert!(loc.contains("dl=/factures/"), "{loc}");
+        let fid: i64 = loc.rsplit("/factures/").next().unwrap().trim_end_matches("/pdf").parse().unwrap();
+        let f = etat.db(None, |db| db.factures().unwrap().into_iter().find(|f| f.id == fid).unwrap());
+        assert_eq!(f.montant, crate::pricing::arrondi(x.total * 0.25));
+        assert!(f.pdf.as_ref().map(|p| std::path::Path::new(p).exists()).unwrap_or(false), "PDF créé");
+        // un deuxième acompte est refusé
+        envoie(&r, post(&format!("/devis/{}/facture", x.id), "genre=acompte")).await;
+        assert_eq!(etat.db(None, |db| db.factures().unwrap().iter().filter(|f| f.devis_id == x.id).count()), 1);
+        // PDF téléchargé, puis payée
+        let (st, h, b) = envoie(&r, get(&format!("/factures/{fid}/pdf"))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(h.get(header::CONTENT_TYPE).unwrap(), "application/pdf");
+        assert!(b.starts_with(b"%PDF"));
+        envoie(&r, post(&format!("/factures/{fid}/statut"), "statut=payee")).await;
+        let f = etat.db(None, |db| db.factures().unwrap().into_iter().find(|f| f.id == fid).unwrap());
+        assert_eq!(f.statut, "payee");
+        assert!(f.date_paiement.is_some());
+        let (_, _, b) = envoie(&r, get("/factures?filtre=payee")).await;
+        assert!(texte(&b).contains(&f.numero));
+
+        // modèle de convention envoyé, puis convention générée (Word seulement : pas de LibreOffice ici)
+        let (_, _, _) = envoie(&r, multipart("/modeles/modele_contrat", &ck, &[("retour", "/contrats")], ("Convention.docx", &docx_minimal()))).await;
+        let modele = etat.db(None, |db| db.param("modele_contrat").unwrap());
+        assert!(modele.ends_with("Convention.docx") && std::path::Path::new(&modele).exists(), "{modele}");
+        // un faux fichier est refusé
+        envoie(&r, multipart("/modeles/modele_contrat", &ck, &[], ("piege.docx", b"pas un word"))).await;
+        assert_eq!(etat.db(None, |db| db.param("modele_contrat").unwrap()), modele);
+        let (_, _, b) = envoie(&r, get(&format!("/contrats?devis={}", x.id))).await;
+        let t = texte(&b);
+        assert!(t.contains("Champs trouvés dans le modèle") && t.contains("Associationent"), "{}", &t[t.len().saturating_sub(3000)..]);
+        let (st, h, _) = envoie(&r, post("/contrats/generer", &format!("devis_id={}&cle=Associationent&valeur=Cie+Essai&cle=Prix&valeur=999", x.id))).await;
+        assert_eq!(st, StatusCode::SEE_OTHER);
+        assert!(h.get(header::LOCATION).unwrap().to_str().unwrap().contains("/contrats?dl=/contrats/"));
+        let k = etat.db(None, |db| db.contrats().unwrap().into_iter().find(|k| k.devis_id == x.id).unwrap());
+        let (_, _, word) = envoie(&r, get(&format!("/contrats/{}/word", k.id))).await;
+        assert!(crate::documents::ressemble_docx(&word));
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(word)).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+        assert!(xml.contains("Cie Essai") && xml.contains("999"), "{xml}");
+        // signé : le devis reste accepté
+        envoie(&r, post(&format!("/contrats/{}/statut", k.id), "statut=signe")).await;
+        assert_eq!(etat.db(None, |db| db.contrats().unwrap().into_iter().find(|y| y.id == k.id).unwrap().statut), "signe");
+        let (_, _, b) = envoie(&r, get(&format!("/devis/{}", x.id))).await;
+        assert!(texte(&b).contains("Signé"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

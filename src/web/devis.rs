@@ -271,6 +271,7 @@ pub struct Nouveau {
 #[derive(Deserialize, Default)]
 pub struct Options {
     telecharger: Option<String>,
+    dl: Option<String>,
 }
 
 pub async fn nouveau(State(etat): State<App>, c: Connecte, Query(n): Query<Nouveau>) -> Response {
@@ -290,7 +291,8 @@ pub async fn fiche(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Qu
     };
     let Some(mut x) = d.devis_by_id(id).cloned() else { return non_trouve(&etat, &c, "devis") };
     let titre_page = format!("Devis {}", x.numero);
-    page(&etat, &c, "devis", &titre_page, fiche_html(&d, &c, &mut x, None, o.telecharger.is_some())).into_response()
+    let dl = if o.telecharger.is_some() { Some(format!("/devis/{id}/pdf")) } else { o.dl };
+    page(&etat, &c, "devis", &titre_page, html! { (super::telechargement(dl.as_deref())) (fiche_html(&d, &c, &mut x, None, false)) }).into_response()
 }
 
 fn code_txt(x: f64) -> String {
@@ -335,7 +337,6 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
     let mut clients: Vec<_> = d.clients.iter().collect();
     clients.sort_by_key(|cl| docx::norm(&cl.nom));
     let docs: Vec<_> = d.documents.iter().filter(|doc| x.id != 0 && doc.devis_id == Some(x.id)).collect();
-    let n_contrats = d.contrats.iter().filter(|k| k.devis_id == x.id).count();
     html! {
         p { a href="/devis" { "← Liste des devis" } }
         div.entete-fiche {
@@ -345,7 +346,7 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
         @if verrou {
             div.flash.avertissement {
                 "🔒 Événement passé depuis plus d'un mois (dernier jour : " (x.dernier_jour().map(pricing::date_fr).unwrap_or_default())
-                ") : ce devis ne peut plus être modifié. Le PDF reste disponible."
+                ") : ce devis ne peut plus être modifié. Le PDF, les factures et le contrat restent disponibles."
             }
         }
         @if telecharger && x.id != 0 { iframe hidden src={ "/devis/" (x.id) "/pdf" } {} }
@@ -474,15 +475,64 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                         div.carte {
                             h3 { "Facturation" }
                             p.gris { "Déjà facturé : " (euros(d.facture_sum(x.id, None))) " · encaissé : " (euros(d.paye_sum(x.id))) }
-                            p.gris { "Factures et contrats : bientôt dans la version web." }
-                            @if n_contrats > 0 { p.gris { (n_contrats) " contrat(s) déjà généré(s)" } }
+                            @if c.peut_ecrire() {
+                                div.boutons {
+                                    @for (genre, libelle) in [("acompte", "Facture d'acompte"), ("solde", "Facture de solde"), ("totale", "Facture totale")] {
+                                        @let m = crate::documents::montant_facture(d, x, genre);
+                                        button.petit type="submit" form={ "facture-" (genre) } disabled[m.is_err()] title=[m.as_ref().err()] {
+                                            (libelle) @if let Ok(v) = m { " (" (euros(v)) ")" }
+                                        }
+                                    }
+                                }
+                            }
+                            @let factures: Vec<_> = d.factures.iter().filter(|f| f.devis_id == x.id).collect();
+                            @if !factures.is_empty() {
+                                table.mini {
+                                    @for f in &factures {
+                                        @let (st, cl) = crate::metier::statut_facture(&f.statut);
+                                        tr {
+                                            td.mono { (f.numero) }
+                                            td { (crate::metier::genre_facture(&f.genre)) }
+                                            td.num { (euros(f.montant)) }
+                                            td { span class={ "statut " (cl) } { (st) } }
+                                            td { div.actions-ligne {
+                                                a.bouton.petit href={ "/factures/" (f.id) "/pdf" } { "PDF" }
+                                                @if c.peut_ecrire() && f.statut == "emise" {
+                                                    button.petit type="submit" form={ "payee-" (f.id) } { "✔ Payée" }
+                                                }
+                                            } }
+                                        }
+                                    }
+                                }
+                            }
+                            h3 { "Contrat" }
+                            @let contrats: Vec<_> = d.contrats.iter().filter(|k| k.devis_id == x.id).collect();
+                            @for k in &contrats {
+                                p { span class={ "statut " (crate::metier::statut_contrat(&k.statut).1) } { (crate::metier::statut_contrat(&k.statut).0) }
+                                    " · " (pricing::date_fr(k.date_creation)) " · "
+                                    a href={ "/contrats/" (k.id) "/pdf" } { "PDF" } " · " a href={ "/contrats/" (k.id) "/word" } { "Word" } }
+                            }
+                            @if contrats.is_empty() { p.gris { "Aucun contrat pour ce devis." } }
+                            @if c.peut_ecrire() { a.bouton.petit href={ "/contrats?devis=" (x.id) } { "Préparer la convention (Word)" } }
                             @if !docs.is_empty() {
                                 h3 { "Documents (historique)" }
-                                ul { @for doc in &docs { li { span.gris { (doc.genre) " " } (std::path::Path::new(&doc.fichier).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()) } } }
+                                ul { @for doc in &docs { li { span.gris { (doc.genre) " " } a href={ "/documents/" (doc.id) } { (std::path::Path::new(&doc.fichier).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()) } } } }
                             }
                         }
                         @if !lecture { p { a.danger href={ "/devis/" (x.id) "/supprimer" } { "Supprimer ce devis…" } } }
                     }
+                }
+            }
+        }
+        // formulaires des actions de facturation : hors du formulaire du devis (pas de formulaires imbriqués)
+        @if x.id != 0 {
+            @for genre in ["acompte", "solde", "totale"] {
+                form hidden id={ "facture-" (genre) } method="post" action={ "/devis/" (x.id) "/facture" } { input type="hidden" name="genre" value=(genre); }
+            }
+            @for f in d.factures.iter().filter(|f| f.devis_id == x.id && f.statut == "emise") {
+                form hidden id={ "payee-" (f.id) } method="post" action={ "/factures/" (f.id) "/statut" } {
+                    input type="hidden" name="statut" value="payee";
+                    input type="hidden" name="retour" value={ "/devis/" (x.id) };
                 }
             }
         }

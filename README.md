@@ -7,8 +7,9 @@ recettes par année, charges, bilan et prévisionnel, création en lot, comptes 
 Application web écrite en Rust (axum + htmx) : on l'utilise depuis un navigateur, à plusieurs en même temps.
 Base de données SQLite dans un seul fichier. Déploiement par Docker.
 
-> **Version web en cours de construction** (branche `web`) : connexion, Mon compte, Dossier clients et Devis
-> (calcul, PDF) sont disponibles ; les autres écrans arrivent étape par étape.
+> **Version web en cours de construction** (branche `web`) : connexion, Mon compte, tableau de bord, Dossier clients,
+> Devis (calcul, PDF), Factures et Contrats (Word + PDF) sont disponibles ; les autres écrans arrivent étape par étape.
+> Dans le navigateur, un Word se télécharge pour être modifié, puis se renvoie avec le bouton ↑ : le PDF est refait.
 
 ## Fonctions
 

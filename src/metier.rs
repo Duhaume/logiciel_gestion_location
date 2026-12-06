@@ -2,7 +2,7 @@
 //! calculs dérivés (sommes facturées, verrouillage…). Repris de l'ancienne interface de bureau.
 
 use crate::comptes::Role;
-use crate::db::{Client, Contrat, Db, Devis, Document, Facture, Motif, Tarif};
+use crate::db::{Charge, Client, Contrat, Db, Devis, Document, Facture, Motif, Tarif};
 use crate::docx;
 use crate::pdf::Entete;
 use crate::pricing::{self, Regles};
@@ -53,6 +53,37 @@ pub fn statut_devis(s: &str) -> (&'static str, &'static str) {
         "annule" => ("Annulé", "gris"),
         _ => ("?", "gris"),
     }
+}
+
+/// Libellé et classe CSS d'un statut de facture.
+pub fn statut_facture(s: &str) -> (&'static str, &'static str) {
+    match s {
+        "emise" => ("À encaisser", "orange"),
+        "payee" => ("Payée", "vert"),
+        "annulee" => ("Annulée", "gris"),
+        _ => ("?", "gris"),
+    }
+}
+
+pub fn genre_facture(s: &str) -> &'static str {
+    match s {
+        "acompte" => "Acompte",
+        "solde" => "Solde",
+        _ => "Totale",
+    }
+}
+
+pub fn statut_contrat(s: &str) -> (&'static str, &'static str) {
+    match s {
+        "signe" => ("Signé", "vert"),
+        "envoye" => ("Envoyé", "orange"),
+        _ => ("Généré", "gris"),
+    }
+}
+
+/// Dossier des fichiers envoyés depuis le navigateur (modèles Word, logos) : à côté de la base.
+pub fn dossier_televersements(sous: &str) -> PathBuf {
+    db_path().parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")).join(sous)
 }
 
 /// Base de données : variable GESTION_LOCATION_DB (Docker : /data/gestion-location.sqlite), sinon ./donnees/.
@@ -158,6 +189,7 @@ pub struct Donnees {
     pub factures: Vec<Facture>,
     pub contrats: Vec<Contrat>,
     pub documents: Vec<Document>,
+    pub charges: Vec<Charge>,
 }
 
 impl Donnees {
@@ -175,6 +207,7 @@ impl Donnees {
             factures: db.factures()?,
             contrats: db.contrats()?,
             documents: db.documents()?,
+            charges: db.charges()?,
         })
     }
 
@@ -261,6 +294,35 @@ impl Donnees {
         v.sort();
         v.dedup();
         v
+    }
+
+    /// Paiement d'une location : libellé et classe (Payé, Acompte payé, Facturé non payé, Non facturé).
+    pub fn etat_paiement(&self, d: &Devis) -> (String, &'static str) {
+        let paye = self.paye_sum(d.id);
+        let facture = self.facture_sum(d.id, None);
+        if d.total > 0.0 && paye + 0.01 >= d.total {
+            ("Payé".into(), "vert")
+        } else if paye > 0.0 {
+            (format!("{} payé · reste {}", pricing::euros(paye), pricing::euros(d.total - paye)), "orange")
+        } else if facture > 0.0 {
+            ("Facturé, non payé".into(), "orange")
+        } else {
+            ("Non facturé".into(), "rouge")
+        }
+    }
+
+    /// Contrat d'une location : Signé, Envoyé, Fait ou Non fait.
+    pub fn etat_contrat(&self, d: &Devis) -> (&'static str, &'static str) {
+        let cs: Vec<&Contrat> = self.contrats.iter().filter(|c| c.devis_id == d.id).collect();
+        if cs.iter().any(|c| c.statut == "signe") {
+            ("Signé", "vert")
+        } else if cs.iter().any(|c| c.statut == "envoye") {
+            ("Envoyé", "orange")
+        } else if !cs.is_empty() {
+            ("Fait", "vert")
+        } else {
+            ("Non fait", "rouge")
+        }
     }
 
     /// Minutes d'inactivité avant le verrouillage automatique (0 = jamais).

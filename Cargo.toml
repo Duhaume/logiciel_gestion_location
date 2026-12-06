@@ -10,7 +10,7 @@ name = "logiciel_gestion_location"
 path = "src/main.rs"
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "form", "macros"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "form", "macros", "multipart"] }
 axum-extra = { version = "0.10", default-features = false, features = ["form"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
 maud = { version = "0.27", features = ["axum"] }
