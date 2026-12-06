@@ -25,6 +25,101 @@ pub struct Entete {
     pub bic: String,
     pub banque: String,
     pub ville: String,
+    /// Mise en page (Paramètres → Mise en page des documents).
+    pub trame: Trame,
+}
+
+/// Trame de mise en page des devis et factures, modifiable depuis le navigateur.
+#[derive(Clone, Debug)]
+pub struct Trame {
+    pub couleur: (f32, f32, f32),
+    pub fond_titres: (f32, f32, f32),
+    pub bandeau: bool,
+    pub logo_droite: bool,
+    pub logo_hauteur: f32,
+    pub nom_etab: bool,
+    pub echelle: f32,
+    pub titre_devis: String,
+    pub titre_facture: String,
+    pub libelle_expediteur: String,
+    pub libelle_destinataire: String,
+    pub intro_facture: String,
+    pub texte_reglement: String,
+    pub conclusion_facture: String,
+    pub banque: bool,
+    pub tva: bool,
+    pub pied: bool,
+}
+
+/// Réglages de la trame : (clé, valeur par défaut). Les clés sont enregistrées dans les paramètres.
+pub const TRAME_CLES: [(&str, &str); 17] = [
+    ("trame_couleur", "#8c1f29"),
+    ("trame_fond_titres", "#ede8e6"),
+    ("trame_bandeau", "1"),
+    ("trame_logo_droite", "0"),
+    ("trame_logo_hauteur", "16"),
+    ("trame_nom_etab", "1"),
+    ("trame_echelle", "100"),
+    ("trame_titre_devis", "Devis / Angebot"),
+    ("trame_titre_facture", "Facture / Rechnung"),
+    ("trame_libelle_expediteur", "EXPÉDITEUR / ABSENDER"),
+    ("trame_libelle_destinataire", "DESTINATAIRE / EMPFÄNGER"),
+    ("trame_intro_facture", ""),
+    (
+        "trame_texte_reglement",
+        "Merci de régler avant le {echeance} en indiquant le numéro {numero} / Bitte bis {echeance_de} unter Angabe der Nummer {numero} überweisen.",
+    ),
+    ("trame_conclusion_facture", ""),
+    ("trame_banque", "1"),
+    ("trame_tva", "1"),
+    ("trame_pied", "1"),
+];
+
+/// Couleur « #rrggbb » en composantes 0–1.
+pub fn couleur(hex: &str) -> Option<(f32, f32, f32)> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() != 6 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let v = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok().map(|x| x as f32 / 255.0);
+    Some((v(0)?, v(2)?, v(4)?))
+}
+
+impl Trame {
+    /// Trame lue depuis les paramètres (valeur absente ou invalide : valeur par défaut).
+    pub fn depuis(get: impl Fn(&str) -> Option<String>) -> Trame {
+        let val = |k: &str| {
+            let d = TRAME_CLES.iter().find(|(c, _)| *c == k).map(|(_, d)| d.to_string()).unwrap_or_default();
+            get(k).unwrap_or(d)
+        };
+        let oui = |k: &str| val(k).trim() == "1";
+        let nombre = |k: &str, min: f32, max: f32, d: f32| val(k).replace(',', ".").trim().parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(min, max)).unwrap_or(d);
+        Trame {
+            couleur: couleur(&val("trame_couleur")).unwrap_or((0.55, 0.12, 0.16)),
+            fond_titres: couleur(&val("trame_fond_titres")).unwrap_or((0.93, 0.91, 0.90)),
+            bandeau: oui("trame_bandeau"),
+            logo_droite: oui("trame_logo_droite"),
+            logo_hauteur: nombre("trame_logo_hauteur", 8.0, 30.0, 16.0),
+            nom_etab: oui("trame_nom_etab"),
+            echelle: nombre("trame_echelle", 85.0, 115.0, 100.0) / 100.0,
+            titre_devis: val("trame_titre_devis"),
+            titre_facture: val("trame_titre_facture"),
+            libelle_expediteur: val("trame_libelle_expediteur"),
+            libelle_destinataire: val("trame_libelle_destinataire"),
+            intro_facture: val("trame_intro_facture"),
+            texte_reglement: val("trame_texte_reglement"),
+            conclusion_facture: val("trame_conclusion_facture"),
+            banque: oui("trame_banque"),
+            tva: oui("trame_tva"),
+            pied: oui("trame_pied"),
+        }
+    }
+}
+
+impl Default for Trame {
+    fn default() -> Self {
+        Trame::depuis(|_| None)
+    }
 }
 
 const H: f32 = 297.0;
@@ -33,6 +128,8 @@ struct P {
     layer: PdfLayerReference,
     font: IndirectFontRef,
     bold: IndirectFontRef,
+    /// Taille des textes (1 = normale), réglée dans la trame.
+    echelle: f32,
 }
 
 fn c(r: f32, g: f32, b: f32) -> Color {
@@ -41,14 +138,14 @@ fn c(r: f32, g: f32, b: f32) -> Color {
 
 impl P {
     fn text(&self, x: f32, y: f32, size: f32, bold: bool, s: &str) {
-        self.layer.use_text(s, size, Mm(x), Mm(H - y), if bold { &self.bold } else { &self.font });
+        self.layer.use_text(s, size * self.echelle, Mm(x), Mm(H - y), if bold { &self.bold } else { &self.font });
     }
-    fn width(size: f32, bold: bool, s: &str) -> f32 {
+    fn width(&self, size: f32, bold: bool, s: &str) -> f32 {
         // largeur moyenne DejaVu Sans ≈ 0,58 em (0,66 en gras) ; 1 pt = 0,3528 mm
-        s.chars().count() as f32 * size * if bold { 0.66 } else { 0.58 } * 0.3528
+        s.chars().count() as f32 * size * self.echelle * if bold { 0.66 } else { 0.58 } * 0.3528
     }
     fn text_right(&self, xr: f32, y: f32, size: f32, bold: bool, s: &str) {
-        self.text(xr - Self::width(size, bold, s), y, size, bold, s);
+        self.text(xr - self.width(size, bold, s), y, size, bold, s);
     }
     fn color(&self, col: Color) {
         self.layer.set_fill_color(col);
@@ -68,10 +165,10 @@ impl P {
     }
     /// Texte avec retour à la ligne ; renvoie la nouvelle position y.
     fn para(&self, x: f32, mut y: f32, width_mm: f32, size: f32, bold: bool, s: &str) -> f32 {
-        let max_chars = (width_mm / (size * 0.56 * 0.3528)).max(10.0) as usize;
+        let max_chars = (width_mm / (size * self.echelle * 0.56 * 0.3528)).max(10.0) as usize;
         for line in wrap(s, max_chars) {
             self.text(x, y, size, bold, &line);
-            y += size * 0.3528 * 1.35;
+            y += size * self.echelle * 0.3528 * 1.35;
         }
         y
     }
@@ -95,12 +192,12 @@ fn wrap(s: &str, max: usize) -> Vec<String> {
     lines
 }
 
-fn new_doc(title: &str) -> Result<(PdfDocumentReference, P), String> {
+fn new_doc(title: &str, t: &Trame) -> Result<(PdfDocumentReference, P), String> {
     let (doc, page, layer) = PdfDocument::new(title, Mm(210.0), Mm(H), "Calque 1");
     let font = doc.add_external_font_with_subsetting(FONT, true).map_err(|e| e.to_string())?;
     let bold = doc.add_external_font_with_subsetting(FONT_BOLD, true).map_err(|e| e.to_string())?;
     let layer = doc.get_page(page).get_layer(layer);
-    Ok((doc, P { layer, font, bold }))
+    Ok((doc, P { layer, font, bold, echelle: t.echelle }))
 }
 
 fn save(doc: PdfDocumentReference, out: &Path) -> Result<(), String> {
@@ -111,7 +208,9 @@ fn save(doc: PdfDocumentReference, out: &Path) -> Result<(), String> {
     doc.save(&mut BufWriter::new(f)).map_err(|e| e.to_string())
 }
 
-const ACCENT: (f32, f32, f32) = (0.55, 0.12, 0.16);
+fn rgb(t: (f32, f32, f32)) -> Color {
+    c(t.0, t.1, t.2)
+}
 
 /// Charge une image (PNG, JPEG…) en aplatissant la transparence sur fond blanc.
 fn charge_logo(chemin: &Path) -> Option<image_crate::DynamicImage> {
@@ -145,32 +244,60 @@ fn place_logo(p: &P, chemin: &Path, x: f32, y_haut: f32, max_w: f32, max_h: f32,
 }
 
 fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) {
-    p.rect(0.0, 0.0, 210.0, 8.0, c(ACCENT.0, ACCENT.1, ACCENT.2));
-    // logo de l'établissement (Paramètres), sinon un repère graphique neutre
+    let t = &e.trame;
+    if t.bandeau {
+        p.rect(0.0, 0.0, 210.0, 8.0, rgb(t.couleur));
+    }
+    // logo de l'établissement (Paramètres) à gauche ou à droite, sinon un repère graphique neutre
     let nom = e.etablissement.to_uppercase();
-    match e.logo.as_deref().and_then(|l| place_logo(p, l, 18.0, 11.0, 45.0, 16.0, false)) {
-        // avec logo : le nom passe sous le logo, à gauche, sans toucher le numéro du document à droite
+    let droite = t.logo_droite;
+    let (x_logo, x_texte) = if droite { (192.0, 18.0) } else { (18.0, 192.0) };
+    match e.logo.as_deref().and_then(|l| place_logo(p, l, x_logo, 11.0, t.logo_hauteur * 2.8, t.logo_hauteur, droite)) {
+        // avec logo : le nom passe sous le logo, sans toucher le numéro du document de l'autre côté
         Some((_, lh)) => {
-            let taille = (85.0 / (nom.chars().count().max(1) as f32 * 0.66 * 0.3528)).clamp(7.0, 11.0);
-            p.text(18.0, 11.0 + lh + 4.5, taille, true, &nom);
+            if t.nom_etab {
+                let taille = (85.0 / (nom.chars().count().max(1) as f32 * 0.66 * 0.3528)).clamp(7.0, 11.0);
+                if droite {
+                    let largeur = nom.chars().count() as f32 * taille * p.echelle * 0.78 * 0.3528;
+                    p.text(192.0 - largeur, 11.0 + lh + 4.5, taille, true, &nom);
+                } else {
+                    p.text(18.0, 11.0 + lh + 4.5, taille, true, &nom);
+                }
+            }
         }
         None => {
-            p.rect(18.0, 16.0, 10.0, 10.0, c(ACCENT.0, ACCENT.1, ACCENT.2));
-            p.rect(21.0, 19.0, 4.0, 4.0, c(1.0, 1.0, 1.0));
-            let taille = (70.0 / (nom.chars().count().max(1) as f32 * 0.66 * 0.3528)).clamp(8.0, 16.0);
-            p.text(32.0, 23.5, taille, true, &nom);
+            let x0 = if droite { 182.0 } else { 18.0 };
+            p.rect(x0, 16.0, 10.0, 10.0, rgb(t.couleur));
+            p.rect(x0 + 3.0, 19.0, 4.0, 4.0, c(1.0, 1.0, 1.0));
+            if t.nom_etab {
+                let taille = (70.0 / (nom.chars().count().max(1) as f32 * 0.66 * 0.3528)).clamp(8.0, 16.0);
+                if droite {
+                    // majuscules grasses : plus larges que la moyenne, on garde de la marge avant le repère
+                    let largeur = nom.chars().count() as f32 * taille * p.echelle * 0.78 * 0.3528;
+                    p.text(178.0 - largeur, 23.5, taille, true, &nom);
+                } else {
+                    p.text(32.0, 23.5, taille, true, &nom);
+                }
+            }
         }
     }
+    let titre_complet = format!("{titre} N° {numero}");
     p.color(c(0.35, 0.35, 0.35));
-    p.text_right(192.0, 18.0, 9.0, false, date_txt);
-    p.color(c(0.0, 0.0, 0.0));
-    p.text_right(192.0, 25.0, 12.0, true, &format!("{titre} N° {numero}"));
+    if droite {
+        p.text(x_texte, 18.0, 9.0, false, date_txt);
+        p.color(c(0.0, 0.0, 0.0));
+        p.text(x_texte, 25.0, 12.0, true, &titre_complet);
+    } else {
+        p.text_right(x_texte, 18.0, 9.0, false, date_txt);
+        p.color(c(0.0, 0.0, 0.0));
+        p.text_right(x_texte, 25.0, 12.0, true, &titre_complet);
+    }
 }
 
 fn blocs_adresses(p: &P, e: &Entete, client: &Client, y: f32) -> f32 {
     p.color(c(0.45, 0.45, 0.45));
-    p.text(18.0, y, 8.0, true, "EXPÉDITEUR / ABSENDER");
-    p.text(112.0, y, 8.0, true, "DESTINATAIRE / EMPFÄNGER");
+    p.text(18.0, y, 8.0, true, &e.trame.libelle_expediteur);
+    p.text(112.0, y, 8.0, true, &e.trame.libelle_destinataire);
     p.color(c(0.0, 0.0, 0.0));
     let mut y1 = y + 5.5;
     for l in &e.expediteur {
@@ -200,6 +327,9 @@ fn blocs_adresses(p: &P, e: &Entete, client: &Client, y: f32) -> f32 {
 }
 
 fn pied(p: &P, e: &Entete) {
+    if !e.trame.pied {
+        return;
+    }
     p.hline(18.0, 192.0, 272.0, c(0.75, 0.75, 0.75));
     // logo secondaire (tutelle, partenaire…) en bas à droite
     if let Some(l) = e.logo2.as_deref() {
@@ -223,13 +353,14 @@ pub fn devis_pdf(
     calc: &Calcul,
     r: &Regles,
 ) -> Result<(), String> {
-    let (doc, p) = new_doc(&format!("Devis {}", d.numero))?;
-    bandeau(&p, e, "Devis / Angebot", &d.numero, &format!("{}, le {}", e.ville, pricing::date_fr(d.date_devis)));
+    let (doc, p) = new_doc(&format!("Devis {}", d.numero), &e.trame)?;
+    let fond = rgb(e.trame.fond_titres);
+    bandeau(&p, e, &e.trame.titre_devis, &d.numero, &format!("{}, le {}", e.ville, pricing::date_fr(d.date_devis)));
     let mut y = blocs_adresses(&p, e, client, 40.0);
 
     // tableau
     y += 4.0;
-    p.rect(18.0, y - 4.5, 174.0, 7.0, c(0.93, 0.91, 0.90));
+    p.rect(18.0, y - 4.5, 174.0, 7.0, fond.clone());
     p.text(20.0, y, 9.0, true, "Désignation / Bezeichnung");
     p.text(112.0, y, 9.0, true, "Détail");
     p.text_right(190.0, y, 9.0, true, "Montant");
@@ -293,7 +424,7 @@ pub fn devis_pdf(
 
     // conditions
     y += 4.0;
-    p.rect(18.0, y - 4.5, 174.0, 7.0, c(0.93, 0.91, 0.90));
+    p.rect(18.0, y - 4.5, 174.0, 7.0, fond);
     p.text(20.0, y, 9.0, true, "Conditions / Bedingungen");
     y += 7.0;
     let validite = pricing::add_months(d.date_devis, r.validite_mois);
@@ -344,7 +475,7 @@ pub fn devis_pdf(
         y = p.para(18.0, y, 174.0, 8.5, false, cond);
         y += 1.0;
     }
-    if !e.mention_tva.is_empty() {
+    if e.trame.tva && !e.mention_tva.is_empty() {
         p.para(18.0, y + 1.0, 174.0, 8.5, true, &e.mention_tva);
     }
     pied(&p, e);
@@ -362,8 +493,9 @@ pub fn facture_pdf(
     calc: &Calcul,
     deja_facture: f64,
 ) -> Result<(), String> {
-    let (doc, p) = new_doc(&format!("Facture {}", f.numero))?;
-    bandeau(&p, e, "Facture / Rechnung", &f.numero, &format!("{}, le {}", e.ville, pricing::date_fr(f.date_facture)));
+    let t = &e.trame;
+    let (doc, p) = new_doc(&format!("Facture {}", f.numero), t)?;
+    bandeau(&p, e, &t.titre_facture, &f.numero, &format!("{}, le {}", e.ville, pricing::date_fr(f.date_facture)));
     let mut y = blocs_adresses(&p, e, client, 40.0);
     y += 2.0;
     let infos = [
@@ -378,8 +510,14 @@ pub fn facture_pdf(
         y = p.para(62.0, y, 130.0, 9.0, false, &v);
         y += 1.0;
     }
+    if !t.intro_facture.trim().is_empty() {
+        y += 3.0;
+        for l in t.intro_facture.lines().filter(|l| !l.trim().is_empty()) {
+            y = p.para(18.0, y, 174.0, 9.0, false, l.trim());
+        }
+    }
     y += 6.0;
-    p.rect(18.0, y - 4.5, 174.0, 7.0, c(0.93, 0.91, 0.90));
+    p.rect(18.0, y - 4.5, 174.0, 7.0, rgb(t.fond_titres));
     p.text(20.0, y, 9.0, true, "Désignation / Bezeichnung");
     p.text_right(190.0, y, 9.0, true, "Montant");
     y += 8.0;
@@ -428,7 +566,7 @@ pub fn facture_pdf(
     }
     p.hline(112.0, 192.0, y, c(0.2, 0.2, 0.2));
     y += 6.5;
-    p.rect(110.0, y - 5.0, 82.0, 8.0, c(ACCENT.0, ACCENT.1, ACCENT.2));
+    p.rect(110.0, y - 5.0, 82.0, 8.0, rgb(t.couleur));
     p.color(c(1.0, 1.0, 1.0));
     p.text(112.0, y, 10.5, true, "À payer / Zu zahlen");
     p.text_right(190.0, y, 11.5, true, &pricing::euros(f.montant));
@@ -436,21 +574,22 @@ pub fn facture_pdf(
     y += 14.0;
     p.text(18.0, y, 9.5, true, "Règlement / Zahlung");
     y += 5.0;
-    let mut pay = vec![format!(
-        "Merci de régler avant le {} en indiquant le numéro {} / Bitte bis {} unter Angabe der Nummer {} überweisen.",
-        pricing::date_fr(f.echeance),
-        f.numero,
-        pricing::date_de(f.echeance),
-        f.numero
-    )];
-    if !e.banque.is_empty() {
-        pay.push(format!("Banque / Bank : {}", e.banque));
-    }
-    if !e.iban.is_empty() {
-        pay.push(format!("IBAN : {}", e.iban));
-    }
-    if !e.bic.is_empty() {
-        pay.push(format!("BIC : {}", e.bic));
+    let mut pay = vec![t
+        .texte_reglement
+        .replace("{echeance_de}", &pricing::date_de(f.echeance))
+        .replace("{echeance}", &pricing::date_fr(f.echeance))
+        .replace("{numero}", &f.numero)
+        .replace("{montant}", &pricing::euros(f.montant))];
+    if t.banque {
+        if !e.banque.is_empty() {
+            pay.push(format!("Banque / Bank : {}", e.banque));
+        }
+        if !e.iban.is_empty() {
+            pay.push(format!("IBAN : {}", e.iban));
+        }
+        if !e.bic.is_empty() {
+            pay.push(format!("BIC : {}", e.bic));
+        }
     }
     for l in pay {
         y = p.para(18.0, y, 174.0, 9.0, false, &l);
@@ -466,8 +605,17 @@ pub fn facture_pdf(
         p.color(c(0.0, 0.0, 0.0));
         y += 4.0;
     }
-    if !e.mention_tva.is_empty() {
-        p.para(18.0, y + 6.0, 174.0, 8.5, true, &e.mention_tva);
+    if t.tva && !e.mention_tva.is_empty() {
+        y = p.para(18.0, y + 6.0, 174.0, 8.5, true, &e.mention_tva);
+    }
+    if !t.conclusion_facture.trim().is_empty() {
+        y += 6.0;
+        for l in t.conclusion_facture.lines().filter(|l| !l.trim().is_empty()) {
+            if y > 266.0 {
+                break;
+            }
+            y = p.para(18.0, y, 174.0, 9.0, false, l.trim());
+        }
     }
     pied(&p, e);
     save(doc, out)
@@ -522,6 +670,7 @@ mod tests {
             bic: "XXXXATWW".into(),
             banque: "Banque Exemple".into(),
             ville: "Vienne".into(),
+            trame: Trame::default(),
         };
         let m = motifs.iter().find(|m| m.code == 104);
         devis_pdf(&dir.join("devis-test.pdf"), &e, &d, &client, m, &c, &r).unwrap();

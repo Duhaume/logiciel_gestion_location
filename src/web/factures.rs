@@ -98,7 +98,9 @@ pub async fn liste(State(etat): State<App>, c: Connecte, Query(q): Query<Filtre>
             }
             div.carte.modeles {
                 h3 { "Modèles Word des factures" }
-                p.gris { "Sans modèle, la facture est créée directement en PDF." }
+                p.gris { "Sans modèle, la facture est créée directement en PDF"
+                    @if c.role() == crate::comptes::Role::Admin { ", avec la " a href="/mise-en-page" { "mise en page des documents" } }
+                    "." }
                 @for (cle, libelle) in [("modele_facture_acompte", "Facture d'acompte"), ("modele_facture", "Facture de solde / totale")] {
                     div.ligne-modele {
                         span { strong { (libelle) " : " } (modele_nom(cle).unwrap_or_else(|| "aucun".into())) }

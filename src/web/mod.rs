@@ -7,6 +7,7 @@ mod contrats;
 mod devis;
 mod factures;
 mod lots;
+mod mise_en_page;
 mod reglages;
 mod tableau;
 
@@ -144,6 +145,9 @@ pub fn routes(etat: App) -> Router {
         .route("/parametres/sauvegarde", get(reglages::sauvegarde))
         .route("/parametres/import", post(reglages::importe))
         .route("/parametres/historique", post(reglages::historique))
+        .route("/mise-en-page", get(mise_en_page::ecran).post(mise_en_page::enregistre))
+        .route("/mise-en-page/defaut", post(mise_en_page::defaut))
+        .route("/mise-en-page/apercu", get(mise_en_page::apercu))
         .route("/comptes", get(reglages::comptes).post(reglages::cree_compte))
         .route("/comptes/verrou", post(reglages::verrou))
         .route("/comptes/{id}", post(reglages::modifie_compte))
@@ -225,7 +229,7 @@ impl FromRequestParts<App> for Connecte {
 
 // ------------------------------------------------------------------ mise en page
 
-const PAGES: [(&str, &str, &str, bool); 12] = [
+const PAGES: [(&str, &str, &str, bool); 13] = [
     ("tableau", "Tableau de bord", "/", true),
     ("clients", "Dossier clients", "/clients", true),
     ("devis", "Devis", "/devis", true),
@@ -237,6 +241,7 @@ const PAGES: [(&str, &str, &str, bool); 12] = [
     ("bilan", "Bilan & prévisionnel", "/bilan", true),
     ("tarifs", "Tarifs & motifs", "/tarifs", true),
     ("parametres", "Paramètres", "/parametres", true),
+    ("mise-en-page", "Mise en page", "/mise-en-page", true),
     ("comptes", "Comptes utilisateurs", "/comptes", true),
 ];
 
@@ -870,5 +875,60 @@ mod tests_etape4 {
         assert_eq!(st, StatusCode::SEE_OTHER);
         assert!(h.get(header::LOCATION).unwrap().to_str().unwrap().contains("desactive"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod tests_mise_en_page {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn trame_apercu_et_enregistrement() {
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        db.role = Some(Role::Admin);
+        db.cree_utilisateur("assistante", "", "Gestion#2026", Role::Gestion).unwrap();
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let session = |l: &str, m: &str| {
+            Request::post("/connexion").header("content-type", "application/x-www-form-urlencoded").body(Body::from(format!("login={l}&mdp={}", m.replace('#', "%23")))).unwrap()
+        };
+        let ck = |rep: &axum::response::Response| rep.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+        let admin = ck(&r.clone().oneshot(session(crate::demo::LOGIN, crate::demo::MDP)).await.unwrap());
+        let gestion = ck(&r.clone().oneshot(session("assistante", "Gestion#2026")).await.unwrap());
+
+        // aperçu des réglages en cours (non enregistrés)
+        for doc in ["facture", "devis"] {
+            let u = format!("/mise-en-page/apercu?doc={doc}&envoye=1&trame_couleur=%23205080&trame_logo_droite=1&trame_echelle=110&trame_titre_facture=Note+d%27honoraires");
+            let rep = r.clone().oneshot(Request::get(u).header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(rep.status(), StatusCode::OK);
+            let b = rep.into_body().collect().await.unwrap().to_bytes();
+            assert!(b.starts_with(b"%PDF"), "{doc}");
+        }
+        assert_eq!(etat.db(None, |db| db.param("trame_couleur")), None, "l'aperçu n'enregistre rien");
+
+        // enregistrement : cases décochées comprises
+        let corps = "envoye=1&trame_couleur=%23205080&trame_fond_titres=%23eeeeee&trame_logo_droite=1&trame_logo_hauteur=20&trame_echelle=105&trame_titre_facture=Rechnung&trame_titre_devis=Angebot&trame_libelle_expediteur=De&trame_libelle_destinataire=%C3%80&trame_intro_facture=&trame_texte_reglement=Avant+le+%7Becheance%7D&trame_conclusion_facture=Merci&trame_tva=1";
+        let rep = r.clone().oneshot(Request::post("/mise-en-page").header("cookie", &admin).header("content-type", "application/x-www-form-urlencoded").body(Body::from(corps)).unwrap()).await.unwrap();
+        assert_eq!(rep.status(), StatusCode::SEE_OTHER);
+        let t = etat.db(None, |db| crate::metier::Donnees::charge(db).unwrap().entete().trame);
+        assert_eq!(t.titre_facture, "Rechnung");
+        assert!(t.logo_droite && t.tva && !t.banque && !t.bandeau && !t.pied);
+        assert_eq!(t.logo_hauteur, 20.0);
+        assert!((t.couleur.2 - 0x80 as f32 / 255.0).abs() < 1e-6);
+
+        // réservé aux administrateurs
+        let rep = r.clone().oneshot(Request::post("/mise-en-page/defaut").header("cookie", &gestion).body(Body::empty()).unwrap()).await.unwrap();
+        let b = rep.into_body().collect().await.unwrap().to_bytes();
+        assert!(String::from_utf8_lossy(&b).contains("Réservé aux administrateurs"));
+        assert_eq!(etat.db(None, |db| db.param("trame_titre_facture")).as_deref(), Some("Rechnung"));
+        // retour à l'origine
+        r.clone().oneshot(Request::post("/mise-en-page/defaut").header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(etat.db(None, |db| db.param("trame_titre_facture")).as_deref(), Some("Facture / Rechnung"));
     }
 }

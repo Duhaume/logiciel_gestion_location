@@ -180,7 +180,8 @@ pub fn enregistre_facture(db: &Db, d: &Donnees, x: &Devis, genre: &str) -> Resul
 pub fn export_facture_word(d: &Donnees, f: &Facture) -> Result<Option<PathBuf>, String> {
     let x = d.devis_by_id(f.devis_id).ok_or("devis introuvable")?;
     let key = if f.genre == "acompte" { "modele_facture_acompte" } else { "modele_facture" };
-    if d.p(key).trim().is_empty() {
+    // « Mise en page des documents » : les factures peuvent ignorer le modèle Word
+    if d.p(key).trim().is_empty() || d.p("factures_pdf_integre") == "1" {
         return Ok(None);
     }
     let modele = modele_docx(d, key).map_err(|e| format!("Facture Word non créée : {e}"))?;

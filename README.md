@@ -23,6 +23,7 @@ Base de données SQLite dans un seul fichier. Déploiement par Docker.
 | Recettes, Charges, Bilan | recettes par année, dépenses, résultat, prévisionnel, export CSV |
 | Tarifs & motifs | grille de prix et motifs FR/DE modifiables |
 | Paramètres | en-tête des documents, logos, modèles Word, import de l'ancien classeur, historique, sauvegarde téléchargeable |
+| Mise en page | trame des factures et de l'en-tête des devis (couleurs, logo, titres, textes, blocs), aperçu PDF en direct |
 | Comptes utilisateurs | comptes, rôles (Administrateur, Gestion, Consultation), journal des connexions |
 
 Un devis dont l'événement est passé depuis plus d'un mois est verrouillé (on peut encore le facturer).

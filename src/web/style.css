@@ -35,7 +35,7 @@ nav.lateral {
   display: flex; flex-direction: column; padding: 16px 12px; position: sticky; top: 0; height: 100vh;
 }
 .marque { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--texte); margin-bottom: 18px; }
-.marque img { max-height: 40px; max-width: 90px; }
+.marque img { max-height: 36px; max-width: 64px; object-fit: contain; }
 .marque small { color: var(--gris); }
 .pastille { width: 34px; height: 34px; border-radius: 7px; background: var(--accent); flex: none;
   box-shadow: inset 0 0 0 11px var(--accent), inset 0 0 0 20px #fff; }
@@ -212,3 +212,11 @@ form.ligne-tarif input:not(.moyen):not([type=checkbox]) { flex: 1; min-width: 8e
 form.ligne-tarif + form.en-ligne { margin-left: 4px; }
 td > form.ligne-tarif { display: inline-flex; }
 table + .deux-colonnes, table + .carte { margin-top: 14px; }
+
+/* ---------- mise en page des documents */
+.editeur { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 1fr); gap: 18px; align-items: start; }
+.editeur input[type=color] { width: 70px; height: 36px; padding: 2px; }
+.editeur input[type=range] { padding: 0; accent-color: var(--accent); }
+.apercu { position: sticky; top: 12px; background: var(--carte); border: 1px solid var(--bord); border-radius: var(--rayon); padding: 10px 12px; }
+.apercu iframe { width: 100%; height: calc(100vh - 110px); min-height: 520px; border: 1px solid var(--bord); border-radius: 6px; background: #f0f0f0; }
+@media (max-width: 1100px) { .editeur { grid-template-columns: 1fr; } .apercu { position: static; } }

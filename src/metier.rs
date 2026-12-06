@@ -155,7 +155,7 @@ pub fn charge_params(db: &Db) -> BTreeMap<String, String> {
         }
         params.insert(k.to_string(), val);
     }
-    for k in ["verrou_minutes", "devis_tri", "annees_ajoutees"] {
+    for k in ["verrou_minutes", "devis_tri", "annees_ajoutees", "factures_pdf_integre"].into_iter().chain(crate::pdf::TRAME_CLES.iter().map(|t| t.0)) {
         if let Some(v) = db.param(k) {
             params.insert(k.into(), v);
         }
@@ -243,6 +243,7 @@ impl Donnees {
             bic: self.p("bic"),
             banque: self.p("banque"),
             ville: self.p("ville"),
+            trame: crate::pdf::Trame::depuis(|k| self.params.get(k).cloned()),
         }
     }
 
@@ -423,7 +424,7 @@ pub fn mot_de_passe_provisoire() -> String {
 /// Pages réservées selon le rôle.
 pub fn page_permise(role: Role, page: &str) -> bool {
     match page {
-        "parametres" | "comptes" => role == Role::Admin,
+        "parametres" | "comptes" | "mise-en-page" => role == Role::Admin,
         "lots" => role != Role::Lecture,
         _ => true,
     }
