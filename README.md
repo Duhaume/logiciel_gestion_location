@@ -4,7 +4,11 @@ Logiciel de gestion des locations d'un lieu (salle, foyer, salle de réunion), q
 clients, devis bilingues FR/DE, factures (acompte, solde, totale), conventions générées depuis vos modèles Word,
 recettes par année, charges, bilan et prévisionnel, création en lot, comptes utilisateurs avec droits.
 
-Écrit en Rust (interface egui), base de données SQLite dans un seul fichier.
+Application web écrite en Rust (axum + htmx) : on l'utilise depuis un navigateur, à plusieurs en même temps.
+Base de données SQLite dans un seul fichier. Déploiement par Docker.
+
+> **Version web en cours de construction** (branche `web`) : connexion, Mon compte, Dossier clients et Devis
+> (calcul, PDF) sont disponibles ; les autres écrans arrivent étape par étape.
 
 ## Fonctions
 
@@ -25,22 +29,23 @@ Un devis dont l'événement est passé depuis plus d'un mois est verrouillé (on
 
 ## Installer
 
-### Programme prêt à l'emploi
+### Docker (serveur sans écran)
 
-Onglet **Releases** du dépôt : télécharger `logiciel_gestion_location-windows.zip` (ou la version Linux), décompresser,
-lancer `logiciel_gestion_location.exe`. Au premier lancement, créer le compte administrateur.
+```sh
+mkdir -p donnees documents && sudo chown -R 1000:1000 donnees documents
+docker compose up -d --build
+```
+
+puis `http://<serveur>:9080/` — voir [DOCKER.md](DOCKER.md). L'image est aussi publiée automatiquement sur le
+registre GitHub (`ghcr.io/<compte>/logiciel_gestion_location`).
 
 ### Compiler soi-même
 
 ```sh
-cargo build --release        # programme : target/release/logiciel_gestion_location
+cargo run --release          # serveur sur http://0.0.0.0:9080/ (GESTION_LOCATION_ADRESSE pour changer)
 cargo test                   # tests
+GESTION_LOCATION_DEMO=1 cargo run   # démonstration : base en mémoire, compte demo / Demo#2026
 ```
-
-### Docker (depuis un navigateur)
-
-Sur un serveur sans écran : `docker compose up -d --build`, puis `http://<serveur>:9080/` — voir [DOCKER.md](DOCKER.md).
-L'image est aussi publiée automatiquement sur le registre GitHub (`ghcr.io/<compte>/logiciel_gestion_location`).
 
 ## Premiers pas
 
@@ -59,6 +64,7 @@ Rien de personnel n'est dans ce dépôt : la base (`donnees/`), les documents cr
 
 | Variable | Rôle |
 |---|---|
+| `GESTION_LOCATION_ADRESSE` | adresse et port d'écoute (par défaut `0.0.0.0:9080`) |
 | `GESTION_LOCATION_DB` | chemin du fichier de base de données |
 | `GESTION_LOCATION_DOCS` | dossier des modèles Word |
 | `GESTION_LOCATION_SORTIE` | dossier où ranger devis, factures et contrats |

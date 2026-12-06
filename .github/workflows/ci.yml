@@ -1,9 +1,9 @@
-# Vérification à chaque envoi : compilation + tests (Linux), compilation Windows.
+# Vérification à chaque envoi : compilation + tests.
 name: Vérification
 
 on:
   push:
-    branches: [main]
+    branches: [main, web]
   pull_request:
 
 permissions:
@@ -14,7 +14,7 @@ env:
 
 jobs:
   tests:
-    name: Tests (Linux)
+    name: Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,19 +24,3 @@ jobs:
         run: cargo build --locked
       - name: Tests
         run: cargo test --locked
-
-  windows:
-    name: Compilation Windows
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Compilation (release)
-        run: cargo build --release --locked
-      - name: Programme Windows (à télécharger depuis l'onglet Actions)
-        uses: actions/upload-artifact@v4
-        with:
-          name: logiciel_gestion_location-windows
-          path: target/release/logiciel_gestion_location.exe
-          retention-days: 14

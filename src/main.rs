@@ -1,62 +1,65 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! Gestion des locations — application web (devis, factures, contrats).
+//! Le serveur écoute sur GESTION_LOCATION_ADRESSE (par défaut 0.0.0.0:9080).
 
-mod app;
-mod db;
+// Étape 1 de la version web : une partie du code métier (factures, contrats, lots…) attend ses écrans.
+#![allow(dead_code)]
+
 mod comptes;
+mod db;
+mod demo;
 mod docx;
 mod historique;
 mod import;
+mod metier;
 mod pdf;
 mod pricing;
+mod web;
 
-use std::path::PathBuf;
+use crate::comptes::Role;
 
-fn main() -> eframe::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
-    let mut screenshot: Option<PathBuf> = None;
-    let mut page: Option<String> = None;
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--screenshot" if i + 1 < args.len() => {
-                screenshot = Some(PathBuf::from(&args[i + 1]));
-                i += 1;
+#[tokio::main]
+async fn main() {
+    let demo = std::env::var("GESTION_LOCATION_DEMO").map(|v| !v.is_empty() && v != "0").unwrap_or(false);
+    let mut base = if demo {
+        eprintln!("Mode démonstration : base en mémoire, rien n'est enregistré.");
+        let mut b = db::Db::memory().expect("base en mémoire");
+        demo::remplit(&mut b);
+        b
+    } else {
+        let chemin = metier::db_path();
+        match db::Db::open(&chemin) {
+            Ok(b) => {
+                eprintln!("Base : {}", chemin.display());
+                b
             }
-            "--page" if i + 1 < args.len() => {
-                page = Some(args[i + 1].clone());
-                i += 1;
+            Err(e) => {
+                eprintln!("Impossible d'ouvrir la base {} : {e}", chemin.display());
+                eprintln!("Dans Docker, le dossier donnees/ doit appartenir à l'utilisateur 1000 : sudo chown -R 1000:1000 donnees documents");
+                std::process::exit(1);
             }
-            _ => {}
         }
-        i += 1;
-    }
-
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Gestion des locations — devis, factures & contrats")
-        .with_inner_size([1360.0, 860.0])
-        .with_min_inner_size([980.0, 620.0]);
-    if screenshot.is_some() {
-        viewport = viewport.with_active(false);
-        #[cfg(target_os = "windows")]
-        {
-            viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
+    };
+    // personne n'est connecté : aucune écriture tant que la connexion n'est pas faite
+    base.role = Some(Role::Lecture);
+    let etat = web::Etat::new(base);
+    let adresse = std::env::var("GESTION_LOCATION_ADRESSE").unwrap_or_else(|_| "0.0.0.0:9080".into());
+    let ecoute = match tokio::net::TcpListener::bind(&adresse).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("Impossible d'écouter sur {adresse} : {e}");
+            std::process::exit(1);
         }
+    };
+    eprintln!("Gestion des locations : http://{adresse}/");
+    let arret = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let arret = async {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
+        tokio::select! { _ = arret => {}, _ = term.recv() => {} }
+    };
+    if let Err(e) = axum::serve(ecoute, web::routes(etat)).with_graceful_shutdown(arret).await {
+        eprintln!("Serveur arrêté : {e}");
     }
-    #[allow(unused_mut)]
-    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
-    #[cfg(target_os = "macos")]
-    if screenshot.is_some() {
-        use winit::platform::macos::EventLoopBuilderExtMacOS;
-        options.event_loop_builder = Some(Box::new(|b| {
-            b.with_activate_ignoring_other_apps(false);
-        }));
-    }
-
-    eframe::run_native(
-        "Gestion des locations",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, screenshot, page)))),
-    )
 }
-
-pub use eframe::egui;
