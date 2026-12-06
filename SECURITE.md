@@ -24,17 +24,20 @@
 ## 2. Accès depuis un navigateur (Docker)
 
 Dans Docker, l'application tourne dans un écran virtuel affiché **dans le navigateur** (noVNC), en HTTP sur le
-port 9080 (voir [DOCKER.md](DOCKER.md)). Deux barrières :
+port 9080 (voir [DOCKER.md](DOCKER.md)). Trois barrières :
 
-1. le **mot de passe de l'écran à distance** (noVNC, 8 caractères : VNC n'utilise que les 8 premiers) ;
-2. la **connexion à l'application** avec son compte et ses droits.
+1. un **identifiant et mot de passe du navigateur** (Caddy), qui protège aussi les documents téléchargeables
+   sur `/fichiers/` ;
+2. le **mot de passe de l'écran à distance** (noVNC, 8 caractères : VNC n'utilise que les 8 premiers) ;
+3. la **connexion à l'application** avec son compte et ses droits.
 
 ### À savoir
 
 * **HTTP non chiffré** : le trafic peut être lu sur le réseau. Utilisez l'application sur le réseau local ou à
   travers un VPN (WireGuard, OpenVPN…) ; **n'ouvrez pas le port 9080 sur internet**. Pour un accès direct par
-  internet, placez un reverse proxy HTTPS avec authentification devant (Caddy, Nginx Proxy Manager…).
+  internet, il faudrait passer Caddy en HTTPS (nom de domaine + Let's Encrypt).
 * **Un seul écran partagé** : si deux personnes se connectent en même temps, elles voient et pilotent le même
   écran. C'est adapté à un usage par une personne à la fois, pas à plusieurs utilisateurs simultanés.
 * Sauvegardez régulièrement le dossier `donnees/` (la base) et `documents/`.
-* Le fichier `.env` contient le mot de passe noVNC : ne le partagez pas.
+* Ne publiez jamais le port 6080 de l'application : passez toujours par Caddy (c'est ce que fait le fichier fourni).
+* Le fichier `.env` contient les mots de passe : ne le partagez pas.

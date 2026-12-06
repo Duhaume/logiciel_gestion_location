@@ -1,5 +1,5 @@
 # Gestion des locations — accessible depuis un navigateur : http://<serveur>:9080/   (voir DOCKER.md)
-#   1. cp .env.exemple .env   puis choisir VNC_MOT_DE_PASSE
+#   1. cp .env.exemple .env   puis remplir ACCES_UTILISATEUR, ACCES_MDP_HASH, VNC_MOT_DE_PASSE
 #   2. mkdir -p donnees documents && sudo chown -R 1000:1000 donnees documents
 #   3. docker compose up -d --build
 #      ou, avec l'image publiée par GitHub (IMAGE dans .env) : docker compose pull && docker compose up -d
@@ -9,8 +9,9 @@ services:
     image: ${IMAGE:-logiciel_gestion_location:latest}
     environment:
       VNC_MOT_DE_PASSE: ${VNC_MOT_DE_PASSE:?définir VNC_MOT_DE_PASSE dans .env}
-    ports:
-      - "${PORT:-9080}:6080"
+    # aucun port publié : seul Caddy (même réseau Docker) peut joindre noVNC
+    expose:
+      - "6080"
     volumes:
       # base de données (à sauvegarder)
       - ./donnees:/data
@@ -23,3 +24,24 @@ services:
       # dossier contenant « Logiciel 24-26.xlsm » pour l'import
       - ${DOSSIER_EXCEL:-./import}:/import:ro
     restart: unless-stopped
+
+  # Porte d'entrée : mot de passe + application + téléchargement des documents (/fichiers/)
+  caddy:
+    image: caddy:2
+    depends_on:
+      - gestion-location
+    ports:
+      - "${PORT:-9080}:80"
+    environment:
+      ACCES_UTILISATEUR: ${ACCES_UTILISATEUR:?définir ACCES_UTILISATEUR dans .env}
+      ACCES_MDP_HASH: ${ACCES_MDP_HASH:?définir ACCES_MDP_HASH dans .env}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./documents:/srv/documents:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
