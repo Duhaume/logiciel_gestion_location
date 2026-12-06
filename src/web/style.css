@@ -190,3 +190,17 @@ ul.suivre li.orange::marker { color: var(--orange); }
 ul.suivre li.gris::marker { color: #aaa; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 1100px) { .trois-colonnes { grid-template-columns: 1fr; } }
+
+/* ---------- étape 3 : lots, bilan */
+progress { width: 100%; max-width: 520px; height: 14px; accent-color: var(--accent); }
+ul.journal { list-style: none; padding: 0; margin: 10px 0 0; max-height: 360px; overflow-y: auto; font-size: .9rem; }
+ul.journal li { padding: 3px 0; border-bottom: 1px solid #f1eeeb; }
+svg.graphique { width: 100%; max-width: 900px; height: auto; display: block; }
+svg.graphique rect.rec { fill: var(--accent); }
+svg.graphique rect.chg { fill: var(--orange); }
+svg.graphique text { font-size: 11px; fill: var(--gris); }
+svg.graphique line { stroke: var(--bord); }
+p.legende { font-size: .9rem; color: var(--gris); }
+p.legende .rec { color: var(--accent); }
+p.legende .chg { color: var(--orange); }
+nav.onglets span.gris { padding: 5px 4px; }

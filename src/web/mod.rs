@@ -2,9 +2,11 @@
 
 mod clients;
 mod connexion;
+mod annees;
 mod contrats;
 mod devis;
 mod factures;
+mod lots;
 mod tableau;
 
 use crate::comptes::{Role, Utilisateur};
@@ -34,13 +36,15 @@ pub struct Session {
 pub struct Etat {
     db: Mutex<Db>,
     sessions: Mutex<HashMap<String, Session>>,
+    /// Création en lot en cours ou terminée (une à la fois).
+    pub lot: Mutex<Option<lots::Lot>>,
 }
 
 pub type App = Arc<Etat>;
 
 impl Etat {
     pub fn new(db: Db) -> App {
-        Arc::new(Etat { db: Mutex::new(db), sessions: Mutex::new(HashMap::new()) })
+        Arc::new(Etat { db: Mutex::new(db), sessions: Mutex::new(HashMap::new()), lot: Mutex::new(None) })
     }
 
     /// Exécute `f` sur la base avec les droits de `role` (`None` = aucun contrôle, réservé au serveur).
@@ -116,6 +120,18 @@ pub fn routes(etat: App) -> Router {
         .route("/contrats/{id}/word", get(contrats::word).post(contrats::remplace_word))
         .route("/contrats/{id}/statut", post(contrats::statut))
         .route("/contrats/{id}/supprimer", post(contrats::supprime))
+        .route("/annees/ajouter", post(annees::ajoute))
+        .route("/recettes", get(annees::recettes))
+        .route("/recettes/csv", get(annees::recettes_csv))
+        .route("/charges", get(annees::charges).post(annees::ajoute_charge))
+        .route("/charges/label", post(annees::ajoute_label))
+        .route("/charges/{id}/supprimer", post(annees::supprime_charge))
+        .route("/bilan", get(annees::bilan))
+        .route("/previsions", post(annees::ajoute_prevision))
+        .route("/previsions/{id}/supprimer", post(annees::supprime_prevision))
+        .route("/lots", get(lots::ecran).post(lots::lance))
+        .route("/lots/etat", get(lots::etat))
+        .route("/lots/arreter", post(lots::arrete))
         .layer(axum::extract::DefaultBodyLimit::max(30 * 1024 * 1024))
         .with_state(etat)
 }
@@ -198,10 +214,10 @@ const PAGES: [(&str, &str, &str, bool); 12] = [
     ("devis", "Devis", "/devis", true),
     ("factures", "Factures", "/factures", true),
     ("contrats", "Contrats", "/contrats", true),
-    ("lots", "Créer en lot", "", false),
-    ("recettes", "Recettes par année", "", false),
-    ("charges", "Charges", "", false),
-    ("bilan", "Bilan & prévisionnel", "", false),
+    ("lots", "Créer en lot", "/lots", true),
+    ("recettes", "Recettes par année", "/recettes", true),
+    ("charges", "Charges", "/charges", true),
+    ("bilan", "Bilan & prévisionnel", "/bilan", true),
     ("tarifs", "Tarifs & motifs", "", false),
     ("parametres", "Paramètres", "", false),
     ("comptes", "Comptes utilisateurs", "", false),
@@ -274,6 +290,22 @@ pub fn page_seule(titre: &str, contenu: Markup) -> Markup {
 
 pub fn titre(t: &str, sous: &str) -> Markup {
     html! { header.titre { h1 { (t) } @if !sous.is_empty() { p { (sous) } } } }
+}
+
+/// Choix de l'année (liens) et bouton pour créer l'année suivante.
+pub fn choix_annee(page: &str, annees: &[i32], annee: i32, ecrire: bool) -> Markup {
+    html! {
+        nav.onglets {
+            span.gris { "Année :" }
+            @for a in annees { a href={ (page) "?annee=" (a) } class=[(*a == annee).then_some("actif")] { (a) } }
+            @if ecrire {
+                form.en-ligne method="post" action="/annees/ajouter" {
+                    input type="hidden" name="retour" value=(page);
+                    button.lien type="submit" title="Créer l'année suivante (pour préparer l'avenir)" { "+" }
+                }
+            }
+        }
+    }
 }
 
 pub fn euros(x: f64) -> String {
@@ -616,6 +648,101 @@ mod tests_etape2 {
         assert_eq!(etat.db(None, |db| db.contrats().unwrap().into_iter().find(|y| y.id == k.id).unwrap().statut), "signe");
         let (_, _, b) = envoie(&r, get(&format!("/devis/{}", x.id))).await;
         assert!(texte(&b).contains("Signé"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod tests_etape3 {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use chrono::Datelike;
+    use tower::ServiceExt;
+
+    async fn envoie(r: &Router, req: Request<Body>) -> (StatusCode, HeaderMap, String) {
+        let rep = r.clone().oneshot(req).await.unwrap();
+        let (st, h) = (rep.status(), rep.headers().clone());
+        (st, h, String::from_utf8_lossy(&rep.into_body().collect().await.unwrap().to_bytes()).to_string())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn charges_bilan_recettes_et_lot() {
+        let dir = std::env::temp_dir().join(format!("gl-etape3-{}", std::process::id()));
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        db.set_param("dossier_documents", &dir.to_string_lossy()).unwrap();
+        db.set_param("modele_facture", "").unwrap();
+        db.set_param("modele_facture_acompte", "").unwrap();
+        db.role = Some(Role::Admin);
+        db.cree_utilisateur("lecteur", "", "Lecture#2026", Role::Lecture).unwrap();
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let login = |l: &str, m: &str| {
+            Request::post("/connexion").header("content-type", "application/x-www-form-urlencoded").body(Body::from(format!("login={l}&mdp={}", m.replace('#', "%23")))).unwrap()
+        };
+        let (_, h, _) = envoie(&r, login(crate::demo::LOGIN, crate::demo::MDP)).await;
+        let ck = h.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+        let get = |u: &str| Request::get(u).header("cookie", &ck).body(Body::empty()).unwrap();
+        let post = |u: &str, c: &str| Request::post(u).header("cookie", &ck).header("content-type", "application/x-www-form-urlencoded").body(Body::from(c.to_string())).unwrap();
+        let an = chrono::Local::now().date_naive().year();
+
+        // charges : ajout (virgule décimale), refus sans montant, suppression
+        let avant = etat.db(None, |db| db.charges().unwrap().len());
+        envoie(&r, post("/charges", &format!("jour={an}-03-15&intitule=Projecteur&montant=1%20250%2C50&label=Mat%C3%A9riel"))).await;
+        envoie(&r, post("/charges", &format!("jour={an}-03-15&intitule=Vide&montant=&label=Autre"))).await;
+        let ch = etat.db(None, |db| db.charges().unwrap());
+        assert_eq!(ch.len(), avant + 1);
+        let p = ch.iter().find(|x| x.intitule == "Projecteur").unwrap();
+        assert_eq!(p.montant, 1250.5);
+        let (_, _, t) = envoie(&r, get(&format!("/charges?annee={an}"))).await;
+        assert!(t.contains("Projecteur") && t.contains("1\u{a0}250,50"));
+        envoie(&r, post(&format!("/charges/{}/supprimer", p.id), "")).await;
+        assert_eq!(etat.db(None, |db| db.charges().unwrap().len()), avant);
+
+        // bilan : graphique et prévision
+        envoie(&r, post("/previsions", &format!("annee={an}&libelle=Festival&montant=5000"))).await;
+        let (st, _, t) = envoie(&r, get(&format!("/bilan?annee={an}"))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(t.contains("<svg class=\"graphique\"") && t.contains("Festival") && t.contains("17\u{a0}000"));
+
+        // recettes + CSV
+        let (_, h, csv) = envoie(&r, get(&format!("/recettes/csv?annee={an}"))).await;
+        assert!(h.get(header::CONTENT_DISPOSITION).unwrap().to_str().unwrap().contains(&format!("Recettes {an}.csv")));
+        assert!(csv.starts_with('\u{feff}') && csv.lines().count() >= 2 && csv.contains("SMJB-1-"));
+
+        // lot : factures de solde pour tous les devis acceptés, en arrière-plan
+        let ids: Vec<i64> = etat.db(None, |db| db.devis_list().unwrap().into_iter().filter(|x| x.statut == "accepte").map(|x| x.id).collect());
+        let corps: String = ids.iter().map(|i| format!("devis={i}&")).collect::<String>() + "facture=solde";
+        let (st, _, _) = envoie(&r, post("/lots", &corps)).await;
+        assert_eq!(st, StatusCode::SEE_OTHER);
+        for _ in 0..100 {
+            if etat.lot.lock().unwrap().as_ref().map(|l| l.fini).unwrap_or(false) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let (fini, ok, journal) = {
+            let g = etat.lot.lock().unwrap();
+            let l = g.as_ref().unwrap();
+            (l.fini, l.journal.iter().filter(|j| j.2).count(), l.journal.len())
+        };
+        assert!(fini);
+        assert_eq!(journal, ids.len());
+        assert_eq!(ok, ids.len(), "un solde par devis accepté");
+        let (_, _, t) = envoie(&r, get("/lots/etat")).await;
+        assert!(t.contains("Résultat") && !t.contains("every 1s"));
+
+        // compte en consultation : pas de lot ni de charge
+        let (_, h, _) = envoie(&r, login("lecteur", "Lecture#2026")).await;
+        let cl = h.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+        let (_, _, t) = envoie(&r, Request::get("/lots").header("cookie", &cl).body(Body::empty()).unwrap()).await;
+        assert!(t.contains("consultation seule"));
+        let n = etat.db(None, |db| db.charges().unwrap().len());
+        envoie(&r, Request::post("/charges").header("cookie", &cl).header("content-type", "application/x-www-form-urlencoded").body(Body::from(format!("jour={an}-01-01&intitule=X&montant=10&label=Autre"))).unwrap()).await;
+        assert_eq!(etat.db(None, |db| db.charges().unwrap().len()), n);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

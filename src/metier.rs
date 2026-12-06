@@ -2,7 +2,7 @@
 //! calculs dérivés (sommes facturées, verrouillage…). Repris de l'ancienne interface de bureau.
 
 use crate::comptes::Role;
-use crate::db::{Charge, Client, Contrat, Db, Devis, Document, Facture, Motif, Tarif};
+use crate::db::{Charge, Client, Contrat, Db, Devis, Document, Facture, Motif, Prevision, Tarif};
 use crate::docx;
 use crate::pdf::Entete;
 use crate::pricing::{self, Regles};
@@ -190,6 +190,8 @@ pub struct Donnees {
     pub contrats: Vec<Contrat>,
     pub documents: Vec<Document>,
     pub charges: Vec<Charge>,
+    pub labels: Vec<String>,
+    pub previsions: Vec<Prevision>,
 }
 
 impl Donnees {
@@ -208,6 +210,8 @@ impl Donnees {
             contrats: db.contrats()?,
             documents: db.documents()?,
             charges: db.charges()?,
+            labels: db.charge_labels()?,
+            previsions: db.previsions()?,
         })
     }
 
@@ -286,7 +290,7 @@ impl Donnees {
 
     /// Années proposées : celles des devis, plus l'année précédente, l'année en cours, la suivante et celles créées.
     pub fn annees(&self) -> Vec<i32> {
-        let mut v: Vec<i32> = self.devis.iter().map(|d| d.exercice()).collect();
+        let mut v: Vec<i32> = self.devis.iter().map(|d| d.exercice()).chain(self.charges.iter().map(|c| c.jour.year())).collect();
         v.push(self.today.year() - 1);
         v.push(self.today.year());
         v.push(self.today.year() + 1);
