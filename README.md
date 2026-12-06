@@ -23,6 +23,7 @@ Base de données SQLite dans un seul fichier. Déploiement par Docker.
 | Recettes, Charges, Bilan | recettes par année, dépenses, résultat, prévisionnel, export CSV |
 | Tarifs & motifs | grille de prix et motifs FR/DE modifiables |
 | Paramètres | en-tête des documents, logos, modèles Word, import de l'ancien classeur, historique, sauvegarde téléchargeable |
+| Mails | depuis un devis : modèle (FR/DE, repères), devis / convention / factures en pièces jointes, envoi direct (SMTP) ou fichier .eml pour sa messagerie, journal, relance des factures en retard |
 | Mise en page | trame des factures et de l'en-tête des devis (couleurs, logo, titres, textes, blocs), aperçu PDF en direct |
 | Comptes utilisateurs | comptes, rôles (Administrateur, Gestion, Consultation), journal des connexions |
 

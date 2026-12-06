@@ -354,6 +354,7 @@ impl Db {
             [],
         );
         crate::comptes::schema(&conn)?;
+        crate::mails::schema(&conn)?;
         let db = Db { conn, role: None };
         db.seed_defaults()?;
         Ok(db)

@@ -32,3 +32,5 @@ administrateur désactive le compte.
   (Caddy, Nginx Proxy Manager…) et n'ouvrez pas le port 9080 lui-même.
 * Plusieurs personnes peuvent travailler en même temps, chacune avec son compte et ses droits.
 * Sauvegardez régulièrement le dossier `donnees/` (la base) et `documents/`.
+* **Mails** : si un serveur d'envoi (SMTP) est réglé, son mot de passe est enregistré dans la base (jamais réaffiché).
+  Utilisez de préférence un mot de passe d'application dédié, révocable, et protégez les sauvegardes de la base.

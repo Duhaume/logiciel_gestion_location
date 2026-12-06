@@ -470,6 +470,9 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                         } @else if x.id != 0 {
                             a.bouton href={ "/devis/" (x.id) "/pdf" } { "Télécharger le PDF" }
                         }
+                        @if x.id != 0 && c.peut_ecrire() {
+                            a.bouton href={ "/devis/" (x.id) "/mail" } title="Devis, convention, factures en pièces jointes" { "✉ Envoyer par mail" }
+                        }
                     }
                     @if x.id != 0 {
                         div.carte {
@@ -514,6 +517,18 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                             }
                             @if contrats.is_empty() { p.gris { "Aucun contrat pour ce devis." } }
                             @if c.peut_ecrire() { a.bouton.petit href={ "/contrats?devis=" (x.id) } { "Préparer la convention (Word)" } }
+                            @let envois: Vec<_> = d.envois.iter().filter(|e| e.devis_id == Some(x.id)).collect();
+                            @if !envois.is_empty() {
+                                h3 { "Mails" }
+                                ul.journal {
+                                    @for e in &envois {
+                                        li class=(if e.mode == "smtp" { "vert" } else { "orange" }) {
+                                            span.mono { (e.quand) } " — " (e.objet) br;
+                                            small.gris { "à " (e.destinataires) @if !e.pieces.is_empty() { " · " (e.pieces) } @if e.mode != "smtp" { " · préparé (.eml)" } }
+                                        }
+                                    }
+                                }
+                            }
                             @if !docs.is_empty() {
                                 h3 { "Documents (historique)" }
                                 ul { @for doc in &docs { li { span.gris { (doc.genre) " " } a href={ "/documents/" (doc.id) } { (std::path::Path::new(&doc.fichier).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()) } } } }

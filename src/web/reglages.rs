@@ -289,6 +289,7 @@ pub async fn parametres(State(etat): State<App>, c: Connecte) -> Response {
                 }
                 p.gris { "Documents créés rangés dans : " span.mono { (d.p("dossier_documents")) } }
             }
+            (super::mails::carte_reglages(&d))
             div.carte {
                 h3 { "Base de données" }
                 p.gris { "Fichier : " span.mono { (metier::db_path().display()) } }

@@ -7,6 +7,7 @@ mod contrats;
 mod devis;
 mod factures;
 mod lots;
+mod mails;
 mod mise_en_page;
 mod reglages;
 mod tableau;
@@ -145,6 +146,12 @@ pub fn routes(etat: App) -> Router {
         .route("/parametres/sauvegarde", get(reglages::sauvegarde))
         .route("/parametres/import", post(reglages::importe))
         .route("/parametres/historique", post(reglages::historique))
+        .route("/devis/{id}/mail", get(mails::redige).post(mails::envoie))
+        .route("/mails", get(mails::ecran))
+        .route("/mails/modeles", post(mails::enregistre_modele))
+        .route("/mails/modeles/{id}/supprimer", post(mails::supprime_modele))
+        .route("/parametres/mail", post(mails::enregistre_reglages))
+        .route("/parametres/mail/essai", post(mails::essai))
         .route("/mise-en-page", get(mise_en_page::ecran).post(mise_en_page::enregistre))
         .route("/mise-en-page/defaut", post(mise_en_page::defaut))
         .route("/mise-en-page/apercu", get(mise_en_page::apercu))
@@ -229,12 +236,13 @@ impl FromRequestParts<App> for Connecte {
 
 // ------------------------------------------------------------------ mise en page
 
-const PAGES: [(&str, &str, &str, bool); 13] = [
+const PAGES: [(&str, &str, &str, bool); 14] = [
     ("tableau", "Tableau de bord", "/", true),
     ("clients", "Dossier clients", "/clients", true),
     ("devis", "Devis", "/devis", true),
     ("factures", "Factures", "/factures", true),
     ("contrats", "Contrats", "/contrats", true),
+    ("mails", "Mails", "/mails", true),
     ("lots", "Créer en lot", "/lots", true),
     ("recettes", "Recettes par année", "/recettes", true),
     ("charges", "Charges", "/charges", true),
@@ -930,5 +938,149 @@ mod tests_mise_en_page {
         // retour à l'origine
         r.clone().oneshot(Request::post("/mise-en-page/defaut").header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(etat.db(None, |db| db.param("trame_titre_facture")).as_deref(), Some("Facture / Rechnung"));
+    }
+}
+
+#[cfg(test)]
+mod tests_mails {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use std::io::{BufRead, BufReader, Write};
+    use tower::ServiceExt;
+
+    /// Petit serveur SMTP d'essai : accepte un mail et renvoie (destinataires, contenu).
+    fn faux_smtp() -> (u16, std::sync::mpsc::Receiver<(Vec<String>, String)>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut w = s.try_clone().unwrap();
+            let mut r = BufReader::new(s);
+            let mut rcpt = vec![];
+            let mut data = String::new();
+            w.write_all(b"220 essai ESMTP\r\n").unwrap();
+            let mut ligne = String::new();
+            loop {
+                ligne.clear();
+                if r.read_line(&mut ligne).unwrap_or(0) == 0 {
+                    break;
+                }
+                let cmd = ligne.trim_end().to_ascii_uppercase();
+                if cmd.starts_with("EHLO") || cmd.starts_with("HELO") {
+                    w.write_all(b"250-essai\r\n250 8BITMIME\r\n").unwrap();
+                } else if cmd.starts_with("MAIL FROM") {
+                    w.write_all(b"250 OK\r\n").unwrap();
+                } else if cmd.starts_with("RCPT TO") {
+                    rcpt.push(ligne.trim_end()[8..].to_string());
+                    w.write_all(b"250 OK\r\n").unwrap();
+                } else if cmd == "DATA" {
+                    w.write_all(b"354 go\r\n").unwrap();
+                    loop {
+                        ligne.clear();
+                        r.read_line(&mut ligne).unwrap();
+                        if ligne == ".\r\n" {
+                            break;
+                        }
+                        data.push_str(&ligne);
+                    }
+                    w.write_all(b"250 recu\r\n").unwrap();
+                } else if cmd == "QUIT" {
+                    w.write_all(b"221 au revoir\r\n").unwrap();
+                    break;
+                } else {
+                    w.write_all(b"250 OK\r\n").unwrap();
+                }
+            }
+            tx.send((rcpt, data)).unwrap();
+        });
+        (port, rx)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn mail_redige_envoye_et_eml() {
+        let _env = ENV_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gl-mails-{}", std::process::id()));
+        let (port, recu) = faux_smtp();
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        for (k, v) in [
+            ("dossier_documents", dir.to_string_lossy().to_string()),
+            ("modele_facture", String::new()),
+            ("modele_facture_acompte", String::new()),
+            ("mail_adresse", "location@exemple.org".into()),
+            ("mail_nom", "Studio Essai".into()),
+            ("mail_copie", "1".into()),
+            ("smtp_hote", "127.0.0.1".into()),
+            ("smtp_port", port.to_string()),
+            ("smtp_securite", "aucune".into()),
+        ] {
+            db.set_param(k, &v).unwrap();
+        }
+        db.cree_utilisateur("lecteur", "", "Lecture#2026", Role::Lecture).unwrap();
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let session = |l: &str, m: &str| {
+            Request::post("/connexion").header("content-type", "application/x-www-form-urlencoded").body(Body::from(format!("login={l}&mdp={}", m.replace('#', "%23")))).unwrap()
+        };
+        let ck = |rep: &axum::response::Response| rep.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+        let admin = ck(&r.clone().oneshot(session(crate::demo::LOGIN, crate::demo::MDP)).await.unwrap());
+        let lecteur = ck(&r.clone().oneshot(session("lecteur", "Lecture#2026")).await.unwrap());
+        let texte = |rep: axum::response::Response| async move { String::from_utf8_lossy(&rep.into_body().collect().await.unwrap().to_bytes()).to_string() };
+
+        // devis brouillon (Festival Exemple, client 13)
+        let x = etat.db(None, |db| db.devis_list().unwrap().into_iter().find(|x| x.statut == "brouillon").unwrap());
+        let rep = r.clone().oneshot(Request::get(format!("/devis/{}/mail?modele=devis", x.id)).header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap();
+        let t = texte(rep).await;
+        assert!(t.contains("paul@festival.example"), "adresse du client proposée");
+        assert!(t.contains(&format!("Devis {} — ", x.numero)), "objet rempli depuis le modèle");
+        assert!(t.contains("Bonjour Paul Durand"), "repère {{Contact}} remplacé");
+        // compte en consultation : pas d'envoi
+        let rep = r.clone().oneshot(Request::get(format!("/devis/{}/mail", x.id)).header("cookie", &lecteur).body(Body::empty()).unwrap()).await.unwrap();
+        assert!(texte(rep).await.contains("consultation seule"));
+
+        // envoi SMTP avec le devis en pièce jointe et une copie cachée
+        let corps = format!("modele=1&a=paul%40festival.example&cc=&objet=Votre+devis+{}&corps=Bonjour%0D%0A%0D%0AVoici+le+devis.&piece=devis&action=envoyer", x.numero);
+        let req = Request::post(format!("/devis/{}/mail", x.id)).header("cookie", &admin).header("content-type", "application/x-www-form-urlencoded").body(Body::from(corps)).unwrap();
+        let rep = r.clone().oneshot(req).await.unwrap();
+        assert_eq!(rep.status(), StatusCode::SEE_OTHER, "{}", texte(rep).await);
+        let (rcpt, data) = recu.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert!(rcpt.iter().any(|a| a.contains("paul@festival.example")));
+        assert!(rcpt.iter().any(|a| a.contains("location@exemple.org")), "copie cachée à soi-même : {rcpt:?}");
+        assert!(data.contains(&format!("Subject: Votre devis {}", x.numero)));
+        assert!(data.contains(&format!("filename=\"Devis {}.pdf\"", x.numero)));
+        assert!(!data.contains("Bcc:"));
+        let (statut, envois) = etat.db(None, |db| (db.devis_list().unwrap().into_iter().find(|y| y.id == x.id).unwrap().statut, db.envois(Some(x.id)).unwrap()));
+        assert_eq!(statut, "envoye", "devis envoyé : le brouillon passe en « Envoyé »");
+        assert_eq!(envois.len(), 1);
+        assert_eq!(envois[0].mode, "smtp");
+
+        // fichier .eml avec une facture en pièce jointe
+        let (y, f) = etat.db(None, |db| {
+            let d = crate::metier::Donnees::charge(db).unwrap();
+            let f = d.factures.iter().find(|f| f.statut == "emise").unwrap().clone();
+            (f.devis_id, f)
+        });
+        let corps = format!("modele=4&a=client%40exemple.org&cc=autre%40exemple.org&objet=Rappel&corps=Bonjour&piece=facture%3A{}&action=eml", f.id);
+        let req = Request::post(format!("/devis/{y}/mail")).header("cookie", &admin).header("content-type", "application/x-www-form-urlencoded").body(Body::from(corps)).unwrap();
+        let rep = r.clone().oneshot(req).await.unwrap();
+        assert_eq!(rep.headers().get(header::CONTENT_TYPE).unwrap(), "message/rfc822");
+        let eml = texte(rep).await;
+        assert!(eml.starts_with("X-Unsent: 1\r\n") && eml.contains("Cc: autre@exemple.org"));
+        assert!(eml.contains(&format!("filename=\"Facture {}.pdf\"", f.numero)));
+        assert_eq!(etat.db(None, |db| db.envois(Some(y)).unwrap()[0].mode.clone()), "eml");
+
+        // erreur : adresse invalide, le formulaire revient avec le message
+        let req = Request::post(format!("/devis/{y}/mail")).header("cookie", &admin).header("content-type", "application/x-www-form-urlencoded").body(Body::from("modele=4&a=pas-une-adresse&objet=X&corps=Y&action=eml")).unwrap();
+        let t = texte(r.clone().oneshot(req).await.unwrap()).await;
+        assert!(t.contains("Adresse invalide : pas-une-adresse"));
+
+        // page Mails : journal et modèles
+        let t = texte(r.clone().oneshot(Request::get("/mails").header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap()).await;
+        assert!(t.contains("Relance de paiement") && t.contains("préparé (.eml)") && t.contains("envoyé"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

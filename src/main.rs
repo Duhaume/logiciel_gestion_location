@@ -8,6 +8,7 @@ mod documents;
 mod docx;
 mod historique;
 mod import;
+mod mails;
 mod metier;
 mod pdf;
 mod pricing;

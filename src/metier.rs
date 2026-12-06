@@ -155,7 +155,11 @@ pub fn charge_params(db: &Db) -> BTreeMap<String, String> {
         }
         params.insert(k.to_string(), val);
     }
-    for k in ["verrou_minutes", "devis_tri", "annees_ajoutees", "factures_pdf_integre"].into_iter().chain(crate::pdf::TRAME_CLES.iter().map(|t| t.0)) {
+    for k in ["verrou_minutes", "devis_tri", "annees_ajoutees", "factures_pdf_integre"].into_iter()
+        .chain(crate::pdf::TRAME_CLES.iter().map(|t| t.0))
+        .chain(crate::mails::CLES_MAIL.iter().map(|t| t.0))
+        .chain([crate::mails::CLE_MDP])
+    {
         if let Some(v) = db.param(k) {
             params.insert(k.into(), v);
         }
@@ -192,6 +196,7 @@ pub struct Donnees {
     pub charges: Vec<Charge>,
     pub labels: Vec<String>,
     pub previsions: Vec<Prevision>,
+    pub envois: Vec<crate::mails::Envoi>,
 }
 
 impl Donnees {
@@ -212,6 +217,7 @@ impl Donnees {
             charges: db.charges()?,
             labels: db.charge_labels()?,
             previsions: db.previsions()?,
+            envois: db.envois(None)?,
         })
     }
 

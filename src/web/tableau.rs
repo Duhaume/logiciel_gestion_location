@@ -57,8 +57,8 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
             let quand = if late { format!("en retard depuis le {}", pricing::date_fr(f.echeance)) } else { format!("échéance {}", pricing::date_fr(f.echeance)) };
             todo.push((
                 if late { "rouge" } else { "orange" },
-                format!("Facture {} ({}) — {} — {} · {quand}", f.numero, genre_facture(&f.genre), d.client_nom(x.client_id), euros(f.montant)),
-                "/factures?filtre=emise".into(),
+                format!("Facture {} ({}) — {} — {} · {quand}{}", f.numero, genre_facture(&f.genre), d.client_nom(x.client_id), euros(f.montant), if late { " · ✉ relancer" } else { "" }),
+                if late && c.peut_ecrire() { format!("/devis/{}/mail?modele=relance&facture={}", x.id, f.id) } else { "/factures?filtre=emise".into() },
             ));
         }
     }

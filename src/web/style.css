@@ -220,3 +220,4 @@ table + .deux-colonnes, table + .carte { margin-top: 14px; }
 .apercu { position: sticky; top: 12px; background: var(--carte); border: 1px solid var(--bord); border-radius: var(--rayon); padding: 10px 12px; }
 .apercu iframe { width: 100%; height: calc(100vh - 110px); min-height: 520px; border: 1px solid var(--bord); border-radius: 6px; background: #f0f0f0; }
 @media (max-width: 1100px) { .editeur { grid-template-columns: 1fr; } .apercu { position: static; } }
+form.mail .grille-form > input { max-width: none; }
