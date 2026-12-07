@@ -243,3 +243,5 @@ dialog#visionneuse::backdrop { background: rgba(30, 20, 20, .55); }
 
 #md { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 13px; line-height: 1.45; min-height: 420px; }
 pre.memo { background: #f6f4f2; border-radius: 6px; padding: 8px 10px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+.message.avertissement { background: #faeede; border: 1px solid #ecd2ae; color: #8c500a; padding: 8px 10px; border-radius: 6px; margin: 8px 0; }
+#sauvegardes form { display: inline; }

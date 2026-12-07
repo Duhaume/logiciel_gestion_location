@@ -152,6 +152,10 @@ pub fn routes(etat: App) -> Router {
         .route("/parametres/logo/{cle}", post(reglages::envoie_logo))
         .route("/parametres/logo/{cle}/retirer", post(reglages::retire_logo))
         .route("/parametres/sauvegarde", get(reglages::sauvegarde))
+        .route("/parametres/sauvegardes", post(reglages::sauvegarde_serveur))
+        .route("/parametres/sauvegardes/fichier", get(reglages::telecharge_sauvegarde))
+        .route("/parametres/sauvegardes/restaurer", post(reglages::restaure_serveur))
+        .route("/parametres/restaurer", post(reglages::restaure_envoi))
         .route("/parametres/import", post(reglages::importe))
         .route("/parametres/historique", post(reglages::historique))
         .route("/devis/{id}/mail", get(mails::redige).post(mails::envoie))
@@ -889,6 +893,62 @@ mod tests_etape4 {
         let mut v = std::io::Cursor::new(Vec::new());
         image::RgbImage::from_pixel(4, 4, image::Rgb([140, 31, 41])).write_to(&mut v, image::ImageFormat::Png).unwrap();
         v.into_inner()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sauvegardes_et_restauration() {
+        let _env = ENV_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gl-sauv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("x.sqlite");
+        std::env::set_var("GESTION_LOCATION_DB", &base);
+        let mut db = Db::open(&base).unwrap();
+        crate::demo::remplit(&mut db);
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let admin = session(&r, crate::demo::LOGIN, crate::demo::MDP).await;
+        let nb = |etat: &App| etat.db(None, |db| db.clients().unwrap().len());
+        let avant = nb(&etat);
+
+        // sauvegarde sur le serveur, puis un client en plus
+        envoie(&r, post(&admin, "/parametres/sauvegardes", "")).await;
+        let s = crate::sauvegardes::liste();
+        assert_eq!(s.len(), 1);
+        assert!(s[0].nom.starts_with("manuelle-"));
+        etat.db(None, |db| db.save_client(&crate::db::Client { nom: "Ajouté après".into(), ..Default::default() })).unwrap();
+        assert_eq!(nb(&etat), avant + 1);
+        let (_, _, b) = envoie(&r, Request::get("/parametres").header("cookie", &admin).body(Body::empty()).unwrap()).await;
+        let page = String::from_utf8_lossy(&b);
+        assert!(page.contains(&s[0].nom) && page.contains("Avant d'importer"));
+
+        // restauration : le client ajouté disparaît, l'état d'avant est gardé
+        envoie(&r, post(&admin, "/parametres/sauvegardes/restaurer", &format!("nom={}", s[0].nom))).await;
+        assert_eq!(nb(&etat), avant);
+        assert!(crate::sauvegardes::liste().iter().any(|x| x.nom.starts_with("avant-restauration-")));
+        // toujours connecté, la base rouverte fonctionne
+        let (st, _, _) = envoie(&r, Request::get("/clients").header("cookie", &admin).body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
+
+        // envoi d'un fichier : un faux est refusé, la base reste intacte
+        let bd = "----x";
+        let multipart = |contenu: &[u8]| {
+            let mut corps = format!("--{bd}\r\nContent-Disposition: form-data; name=\"fichier\"; filename=\"s.sqlite\"\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+            corps.extend(contenu);
+            corps.extend(format!("\r\n--{bd}--\r\n").as_bytes());
+            Request::post("/parametres/restaurer").header("cookie", &admin).header("content-type", format!("multipart/form-data; boundary={bd}")).body(Body::from(corps)).unwrap()
+        };
+        envoie(&r, multipart(b"pas une base")).await;
+        assert_eq!(nb(&etat), avant);
+        // une vraie sauvegarde téléchargée est restaurée
+        let (_, _, sauv) = envoie(&r, Request::get("/parametres/sauvegarde").header("cookie", &admin).body(Body::empty()).unwrap()).await;
+        etat.db(None, |db| db.save_client(&crate::db::Client { nom: "Encore un".into(), ..Default::default() })).unwrap();
+        envoie(&r, multipart(&sauv)).await;
+        assert_eq!(nb(&etat), avant);
+        // nom de fichier hors du dossier refusé
+        assert!(crate::sauvegardes::chemin("../x.sqlite").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test(flavor = "multi_thread")]

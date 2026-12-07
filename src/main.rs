@@ -13,6 +13,7 @@ mod mails;
 mod metier;
 mod pdf;
 mod pricing;
+mod sauvegardes;
 mod web;
 
 use crate::comptes::Role;

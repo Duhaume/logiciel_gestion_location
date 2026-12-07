@@ -290,21 +290,58 @@ pub async fn parametres(State(etat): State<App>, c: Connecte) -> Response {
                 p.gris { "Documents créés rangés dans : " span.mono { (d.p("dossier_documents")) } }
             }
             (super::mails::carte_reglages(&d))
-            div.carte {
-                h3 { "Base de données" }
+            div.carte #sauvegardes {
+                h3 { "Base de données — sauvegardes" }
                 p.gris { "Fichier : " span.mono { (metier::db_path().display()) } }
-                a.bouton href="/parametres/sauvegarde" { "Télécharger une sauvegarde" }
-                p.aide { "Une copie complète de la base (clients, devis, factures, comptes…), à garder en lieu sûr." }
+                div.barre {
+                    a.bouton href="/parametres/sauvegarde" { "Télécharger une sauvegarde" }
+                    form method="post" action="/parametres/sauvegardes" { button type="submit" { "Sauvegarder sur le serveur" } }
+                }
+                p.aide { "Une copie complète de la base (clients, devis, factures, comptes, réglages), à garder en lieu sûr. Une sauvegarde est aussi faite automatiquement sur le serveur avant chaque import et chaque restauration (les " "20 plus récentes sont gardées)." }
+                @let liste = crate::sauvegardes::liste();
+                @if !liste.is_empty() {
+                    table.liste {
+                        thead { tr { th { "Sauvegarde sur le serveur" } th { "Date" } th.num { "Taille" } th {} } }
+                        tbody {
+                            @for s in &liste {
+                                tr {
+                                    td.mono { (s.nom) }
+                                    td { (s.date.format("%d/%m/%Y %H:%M")) }
+                                    td.num { (format!("{:.1} Mo", s.taille as f64 / 1_048_576.0)) }
+                                    td.actions-ligne {
+                                        a.bouton.petit href={ "/parametres/sauvegardes/fichier?nom=" (s.nom) } { "Télécharger" }
+                                        form method="post" action="/parametres/sauvegardes/restaurer" onsubmit={ "return confirm('Remplacer TOUTES les données actuelles par la sauvegarde « " (s.nom) " » ? La base actuelle sera d\'abord sauvegardée.')" } {
+                                            input type="hidden" name="nom" value=(s.nom);
+                                            button.petit.danger type="submit" { "Restaurer" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                h4 { "Restaurer une sauvegarde téléchargée" }
+                form.barre method="post" action="/parametres/restaurer" enctype="multipart/form-data" onsubmit="return confirm('Remplacer TOUTES les données actuelles par cette sauvegarde ? La base actuelle sera d\'abord sauvegardée sur le serveur.')" {
+                    input type="file" name="fichier" accept=".sqlite,.db" required;
+                    button.danger type="submit" { "Restaurer" }
+                }
+                p.aide { "Tout est remplacé : clients, devis, factures, comptes et réglages reviennent à l'état de la sauvegarde. Les documents déjà créés (PDF, Word) ne sont pas touchés." }
             }
             div.carte {
                 h3 { "Reprendre les données de l'ancien classeur Excel" }
                 p.gris { "Clients, motifs, devis (Suivi_Devis et feuilles 2023 à 2027), factures payées et charges. Rien n'est importé deux fois." }
-                form.barre method="post" action="/parametres/import" enctype="multipart/form-data" onsubmit="return confirm('Importer les données de ce classeur ?')" {
+                p.message.avertissement {
+                    strong { "Avant d'importer : " } "téléchargez une sauvegarde pour pouvoir revenir en arrière. "
+                    a.bouton.petit href="/parametres/sauvegarde" { "Télécharger une sauvegarde" }
+                    br; "Une sauvegarde automatique est aussi faite sur le serveur juste avant l'import (« avant-import-… » dans "
+                    a href="#sauvegardes" { "Sauvegardes" } ")."
+                }
+                form.barre method="post" action="/parametres/import" enctype="multipart/form-data" onsubmit="return confirm('Avez-vous téléchargé une sauvegarde ?\n\nUne sauvegarde automatique « avant-import » sera faite sur le serveur, puis les données du classeur seront ajoutées. Importer ?')" {
                     input type="file" name="fichier" accept=".xlsm,.xlsx" required;
                     button.principal type="submit" { "Importer ce classeur" }
                 }
                 @if excel.is_file() {
-                    form.barre method="post" action="/parametres/import" enctype="multipart/form-data" onsubmit="return confirm('Importer les données du classeur du serveur ?')" {
+                    form.barre method="post" action="/parametres/import" enctype="multipart/form-data" onsubmit="return confirm('Avez-vous téléchargé une sauvegarde ?\n\nUne sauvegarde automatique « avant-import » sera faite sur le serveur, puis les données du classeur seront ajoutées. Importer ?')" {
                         input type="hidden" name="serveur" value="1";
                         span { "ou le classeur du serveur : " span.mono { (excel.display()) } }
                         button type="submit" { "Importer" }
@@ -314,7 +351,7 @@ pub async fn parametres(State(etat): State<App>, c: Connecte) -> Response {
             div.carte {
                 h3 { "Reprendre l'historique des conventions et factures" }
                 p.gris { "Importez d'abord le classeur. Ensuite, chaque convention ou facture (Word ou PDF, sous-dossiers compris) du dossier ci-dessous dont le nom ou le contenu porte un numéro SMJB-… est reliée à son devis. Les modèles vierges sont ignorés." }
-                form.barre method="post" action="/parametres/historique" onsubmit="return confirm('Parcourir ce dossier et relier les documents aux devis ?')" {
+                form.barre method="post" action="/parametres/historique" onsubmit="return confirm('Une sauvegarde automatique sera faite sur le serveur. Parcourir ce dossier et relier les documents aux devis ?')" {
                     input name="dossier" value=(d.p("dossier_historique")) size="50";
                     button.principal type="submit" { "Reprendre l'historique" }
                 }
@@ -390,6 +427,77 @@ pub async fn sauvegarde(State(etat): State<App>, c: Connecte) -> Response {
     }
 }
 
+/// Sauvegarde « manuelle » enregistrée sur le serveur.
+pub async fn sauvegarde_serveur(State(etat): State<App>, c: Connecte) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    let r = etat
+        .db(Some(c.role()), |db| crate::sauvegardes::automatique(db, "manuelle"))
+        .map(|p| format!("Sauvegarde « {} » enregistrée sur le serveur.", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+    resultat(&etat, &c, r, "/parametres#sauvegardes")
+}
+
+#[derive(Deserialize)]
+pub struct NomSauvegarde {
+    nom: String,
+}
+
+pub async fn telecharge_sauvegarde(State(etat): State<App>, c: Connecte, axum::extract::Query(q): axum::extract::Query<NomSauvegarde>) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    match crate::sauvegardes::chemin(&q.nom) {
+        Some(p) => fichier(&p, "application/vnd.sqlite3"),
+        None => resultat(&etat, &c, Err("Sauvegarde introuvable.".into()), "/parametres#sauvegardes"),
+    }
+}
+
+fn restaure_fichier(etat: &App, c: &Connecte, src: PathBuf) -> Result<String, String> {
+    let base = metier::db_path();
+    etat.db(Some(c.role()), |db| crate::sauvegardes::restaure(db, &src, &base))
+        .map(|avant| format!("Sauvegarde restaurée. L'état d'avant est gardé dans « {avant} » (Sauvegardes), au cas où."))
+}
+
+pub async fn restaure_serveur(State(etat): State<App>, c: Connecte, Form(f): Form<NomSauvegarde>) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    let r = match crate::sauvegardes::chemin(&f.nom) {
+        // copie d'abord : la restauration peut effacer d'anciennes sauvegardes (ménage)
+        Some(p) => {
+            let tmp = std::env::temp_dir().join(format!("restauration-{}-{}.sqlite", std::process::id(), c.user.id));
+            match std::fs::copy(&p, &tmp) {
+                Ok(_) => {
+                    let r = restaure_fichier(&etat, &c, tmp.clone());
+                    let _ = std::fs::remove_file(&tmp);
+                    r
+                }
+                Err(e) => Err(e.to_string()),
+            }
+        }
+        None => Err("Sauvegarde introuvable.".into()),
+    };
+    resultat(&etat, &c, r, "/parametres#sauvegardes")
+}
+
+pub async fn restaure_envoi(State(etat): State<App>, c: Connecte, m: Multipart) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    let r = async {
+        let (_, f) = lit_envoi(m).await?;
+        let (_, octets) = f.ok_or("Choisissez le fichier de sauvegarde (.sqlite).")?;
+        let tmp = std::env::temp_dir().join(format!("restauration-{}-{}.sqlite", std::process::id(), c.user.id));
+        std::fs::write(&tmp, &octets).map_err(|e| e.to_string())?;
+        let r = restaure_fichier(&etat, &c, tmp.clone());
+        let _ = std::fs::remove_file(&tmp);
+        r
+    }
+    .await;
+    resultat(&etat, &c, r, "/parametres#sauvegardes")
+}
+
 pub async fn importe(State(etat): State<App>, c: Connecte, m: Multipart) -> Response {
     let r = async {
         if c.role() != Role::Admin {
@@ -410,16 +518,22 @@ pub async fn importe(State(etat): State<App>, c: Connecte, m: Multipart) -> Resp
         let role = c.role();
         let etat2 = etat.clone();
         let p2 = chemin.clone();
-        let r = tokio::task::spawn_blocking(move || etat2.db(Some(role), |db| crate::import::importe(db, &p2)))
+        let r = tokio::task::spawn_blocking(move || {
+            etat2.db(Some(role), |db| {
+                let s = crate::sauvegardes::automatique(db, "avant-import").map_err(|e| format!("Import annulé : la sauvegarde automatique a échoué ({e})."))?;
+                crate::import::importe(db, &p2).map(|b| (b, s))
+            })
+        })
             .await
             .map_err(|e| e.to_string())?;
         if temporaire {
             let _ = std::fs::remove_file(&chemin);
         }
-        r.map(|b| {
+        r.map(|(b, s)| {
             format!(
-                "Import terminé : {} client(s), {} devis, {} facture(s), {} charge(s) ajoutés ({} ligne(s) illisible(s) ignorée(s)).",
-                b.clients, b.devis, b.factures, b.charges, b.ignores
+                "Import terminé : {} client(s), {} devis, {} facture(s), {} charge(s) ajoutés ({} ligne(s) illisible(s) ignorée(s)). Pour annuler : restaurer « {} » dans Sauvegardes.",
+                b.clients, b.devis, b.factures, b.charges, b.ignores,
+                s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
             )
         })
     }
@@ -442,6 +556,7 @@ pub async fn historique(State(etat): State<App>, c: Connecte, Form(f): Form<Form
         let etat2 = etat.clone();
         tokio::task::spawn_blocking(move || {
             etat2.db(Some(role), |db| {
+                crate::sauvegardes::automatique(db, "avant-historique").map_err(|e| format!("Annulé : la sauvegarde automatique a échoué ({e})."))?;
                 db.set_param("dossier_historique", &dossier.to_string_lossy())?;
                 let p = metier::charge_params(db);
                 let modeles: Vec<PathBuf> = ["modele_contrat", "modele_facture", "modele_facture_acompte"].iter().map(|k| PathBuf::from(p.get(*k).cloned().unwrap_or_default())).collect();
