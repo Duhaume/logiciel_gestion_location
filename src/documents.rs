@@ -65,8 +65,19 @@ pub fn valeurs_contrat(d: &Donnees, x: &Devis) -> BTreeMap<String, String> {
     put("Reste_a_payer", euros(calc.solde));
     put("Motif", m.fr.clone());
     put("Motif_Allemand", m.de.clone());
-    put("Lieu", calc.lieu_fr.clone());
-    put("Platz", calc.lieu_de.clone());
+    // location en soirée (code 9) : précisé dans la convention
+    let soiree = pricing::est_soiree(x);
+    if soiree {
+        put("Lieu", format!("{} (location en soirée)", calc.lieu_fr));
+        put("Platz", format!("{} (Abendvermietung)", calc.lieu_de));
+    } else {
+        put("Lieu", calc.lieu_fr.clone());
+        put("Platz", calc.lieu_de.clone());
+    }
+    put("Soiree", if soiree { "en soirée".into() } else { String::new() });
+    put("Soiree_DE", if soiree { "am Abend".into() } else { String::new() });
+    put("Formule", calc.titre_fr.clone());
+    put("Formule_DE", calc.titre_de.clone());
     put("Dates", dates_fr);
     put("Dates_DE", dates_de);
     put("Date_Dernier_jour", x.dernier_jour().map(pricing::date_fr).unwrap_or_default());
@@ -375,6 +386,18 @@ mod tests {
         x.id = db.save_devis(&x).unwrap();
         let d = Donnees::charge(&db).unwrap();
         (db, d, x)
+    }
+
+    #[test]
+    fn convention_en_soiree() {
+        let (_db, d, mut x) = donnees();
+        let v = valeurs_contrat(&d, &x);
+        assert!(!v["Lieu"].contains("soirée") && v["Soiree"].is_empty());
+        x.studio = 9.0;
+        let v = valeurs_contrat(&d, &x);
+        assert!(v["Lieu"].ends_with("(location en soirée)"), "{}", v["Lieu"]);
+        assert!(v["Platz"].ends_with("(Abendvermietung)"));
+        assert_eq!(v["Soiree"], "en soirée");
     }
 
     #[test]

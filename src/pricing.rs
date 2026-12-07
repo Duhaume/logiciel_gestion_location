@@ -89,6 +89,11 @@ pub fn titre(d: &Devis, nom: &str) -> (String, String) {
     }
 }
 
+/// Vrai pour une location de la salle principale en soirée (code 9).
+pub fn est_soiree(d: &Devis) -> bool {
+    (d.studio - 9.0).abs() < 1e-6
+}
+
 /// Lieu / Platz (Suivi_Devis!AP / AQ), avec le nom du lieu réglé dans Paramètres.
 pub fn lieu(d: &Devis, nom: &str) -> (String, String) {
     let n = nom.trim();
