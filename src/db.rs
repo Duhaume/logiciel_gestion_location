@@ -822,19 +822,19 @@ impl Db {
             .map_err(e)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(e)
     }
-    /// Numéro de facture « AAAA » + séquence sur 6 chiffres (ex. 2024000009, colonne Payé).
-    pub fn next_facture_numero(&self, year: i32) -> String {
-        let prefix = format!("{year}");
-        let max: i64 = self
-            .conn
-            .query_row(
-                "SELECT COALESCE(MAX(CAST(substr(numero,5) AS INTEGER)),0) FROM factures
-                 WHERE length(numero)=10 AND substr(numero,1,4)=?1",
-                params![prefix],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
-        format!("{year}{:06}", max + 1)
+    /// Numéro de facture tiré du numéro du devis : acompte « -A », solde « -S », facture totale = numéro du devis.
+    /// Si ce numéro existe déjà (facture annulée puis refaite), on ajoute « -2 », « -3 »…
+    pub fn numero_facture_devis(&self, devis: &str, genre: &str) -> String {
+        let base = match genre {
+            "acompte" => format!("{devis}-A"),
+            "solde" => format!("{devis}-S"),
+            _ => devis.to_string(),
+        };
+        let existe = |n: &str| self.conn.query_row("SELECT COUNT(*) FROM factures WHERE numero=?1", params![n], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0;
+        if !existe(&base) {
+            return base;
+        }
+        (2..).map(|i| format!("{base}-{i}")).find(|n| !existe(n)).unwrap_or(base)
     }
     pub fn insert_facture(&self, f: &Facture) -> Res<i64> {
         self.ecrire()?;
@@ -1104,5 +1104,16 @@ mod suppression_devis {
         db.delete_devis(id3, true).unwrap();
         assert!(db.devis_list().unwrap().is_empty());
         assert!(db.factures().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tests_numero_facture {
+    #[test]
+    fn numero_tire_du_devis() {
+        let db = super::Db::memory().unwrap();
+        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "acompte"), "SMJB-1-46356-12-A");
+        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "solde"), "SMJB-1-46356-12-S");
+        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "totale"), "SMJB-1-46356-12");
     }
 }

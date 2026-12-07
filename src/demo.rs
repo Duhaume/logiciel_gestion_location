@@ -67,7 +67,7 @@ pub fn remplit(db: &mut Db) {
     let Ok(donnees) = Donnees::charge(db) else { return };
     for d in donnees.devis.iter().filter(|d| d.statut == "accepte") {
         let c = donnees.calc(d);
-        let num = db.next_facture_numero(t.year());
+        let num = db.numero_facture_devis(&d.numero, "acompte");
         let paid = d.client_id == 14 || d.client_id == 10;
         let _ = db.insert_facture(&Facture {
             id: 0,

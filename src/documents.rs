@@ -162,7 +162,7 @@ pub fn enregistre_facture(db: &Db, d: &Donnees, x: &Devis, genre: &str) -> Resul
     let montant = montant_facture(d, x, genre)?;
     let mut f = Facture {
         id: 0,
-        numero: db.next_facture_numero(d.today.year()),
+        numero: db.numero_facture_devis(&x.numero, genre),
         devis_id: x.id,
         genre: genre.into(),
         date_facture: d.today,
