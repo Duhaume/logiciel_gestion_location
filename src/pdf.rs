@@ -276,6 +276,7 @@ fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) {
     let logos: Vec<&Path> = [e.logo.as_deref(), if t.logo2_haut { e.logo2.as_deref() } else { None }].into_iter().flatten().collect();
     let max_w = if logos.len() > 1 { ((zone - 5.0) / 2.0).min(t.logo_hauteur * 2.8) } else { zone.min(t.logo_hauteur * 2.8) };
     let mut x = if droite { 192.0 } else { 18.0 };
+    let deux_logos = logos.len() > 1;
     let mut h_logos: f32 = 0.0;
     for l in logos {
         if let Some((w, h)) = place_logo(p, l, x, 11.0, max_w, t.logo_hauteur, droite) {
@@ -286,8 +287,8 @@ fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) {
     let nom = e.etablissement.to_uppercase();
     let un_pt = p.width(1.0, true, &nom).max(0.1);
     if h_logos > 0.0 {
-        // avec logo(s) : le nom passe dessous
-        if t.nom_etab {
+        // avec un logo : le nom peut passer dessous ; avec deux logos, les logos suffisent
+        if t.nom_etab && !deux_logos {
             let taille = (zone / un_pt).clamp(6.0, 11.0);
             let y = 11.0 + h_logos + 4.5;
             if droite { p.text_right(192.0, y, taille, true, &nom) } else { p.text(18.0, y, taille, true, &nom) }

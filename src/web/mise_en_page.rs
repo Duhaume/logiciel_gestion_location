@@ -85,7 +85,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                                 input type="range" name="trame_echelle" min="85" max="115" step="5" value=(v("trame_echelle")) oninput="document.getElementById('t-texte').value=this.value"; }
                         }
                         (case("trame_bandeau", "Bandeau de couleur en haut de page", &v("trame_bandeau")))
-                        (case("trame_nom_etab", "Nom de l'établissement sous le logo", &v("trame_nom_etab")))
+                        (case("trame_nom_etab", "Nom de l'établissement sous le logo (jamais avec deux logos en haut)", &v("trame_nom_etab")))
                         p.aide { "Le logo et le nom se règlent dans " a href="/parametres" { "Paramètres" } "." }
                     }
                     div.carte {
