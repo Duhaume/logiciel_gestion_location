@@ -231,3 +231,12 @@ span.langue { display: inline-block; font-size: .72rem; font-weight: 700; letter
 details.langue-modeles > summary, details.carte > summary { cursor: pointer; margin: 6px 0 10px; }
 details.carte[open] > summary { margin-bottom: 12px; }
 h3.en-ligne { display: inline; }
+
+/* ---------- visionneuse de PDF */
+dialog#visionneuse { width: min(1100px, 96vw); height: 94vh; max-height: 94vh; padding: 0; border: 1px solid var(--bord); border-radius: 10px;
+  box-shadow: 0 10px 40px rgba(0,0,0,.3); display: none; flex-direction: column; overflow: hidden; }
+dialog#visionneuse[open] { display: flex; }
+dialog#visionneuse::backdrop { background: rgba(30, 20, 20, .55); }
+.barre-visionneuse { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--bord); background: var(--carte); }
+.barre-visionneuse .espace { flex: 1; }
+#visionneuse-cadre { flex: 1; width: 100%; border: 0; background: #525659; }

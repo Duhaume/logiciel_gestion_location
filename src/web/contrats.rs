@@ -121,7 +121,8 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                                  br; small class=(if a_pdf { "vert" } else { "gris" }) { @if a_pdf { "Word + PDF" } @else { "Word" } } }
                             td { span class={ "statut " (cl) } { (st) } }
                             td { div.actions-ligne {
-                                a.bouton.petit href={ "/contrats/" (k.id) "/pdf" } title="PDF (refait si le Word a été modifié)" { "PDF" }
+                                (super::bouton_voir(&format!("/contrats/{}/pdf", k.id), &format!("Convention {}", x.map(|x| x.numero.clone()).unwrap_or_default()), "petit"))
+                                a.bouton.petit href={ "/contrats/" (k.id) "/pdf" } title="Télécharger le PDF (refait si le Word a été modifié)" { "PDF" }
                                 a.bouton.petit href={ "/contrats/" (k.id) "/word" } title="Télécharger le Word pour le modifier" { "Word" }
                                 @if ecrire {
                                     details.envoi {
@@ -217,7 +218,7 @@ fn trouve(d: &Donnees, id: i64) -> Option<Contrat> {
     d.contrats.iter().find(|k| k.id == id).cloned()
 }
 
-pub async fn pdf(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {
+pub async fn pdf(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Query(v): Query<super::Vue>) -> Response {
     let d = match charge(&etat, &c) {
         Ok(d) => d,
         Err(r) => return r,
@@ -226,7 +227,7 @@ pub async fn pdf(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> R
     match documents::pdf_a_jour(Some(&k.fichier), k.pdf.as_deref()) {
         Ok(Some(p)) => {
             let _ = etat.db(None, |db| db.set_contrat_pdf(k.id, &p.to_string_lossy()));
-            fichier(&p, "application/pdf")
+            super::fichier_mode(&p, "application/pdf", v.en_ligne())
         }
         Ok(None) => (StatusCode::NOT_FOUND, "Ni le fichier Word ni le PDF ne sont plus à leur place.").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Le PDF n'a pas pu être fait : {e}")).into_response(),

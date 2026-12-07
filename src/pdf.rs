@@ -256,7 +256,7 @@ fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) {
         // avec logo : le nom passe sous le logo, sans toucher le numéro du document de l'autre côté
         Some((_, lh)) => {
             if t.nom_etab {
-                let taille = (85.0 / (nom.chars().count().max(1) as f32 * 0.66 * 0.3528)).clamp(7.0, 11.0);
+                let taille = (85.0 / (nom.chars().count().max(1) as f32 * 0.78 * 0.3528)).clamp(7.0, 11.0);
                 if droite {
                     let largeur = nom.chars().count() as f32 * taille * p.echelle * 0.78 * 0.3528;
                     p.text(192.0 - largeur, 11.0 + lh + 4.5, taille, true, &nom);
@@ -270,7 +270,8 @@ fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) {
             p.rect(x0, 16.0, 10.0, 10.0, rgb(t.couleur));
             p.rect(x0 + 3.0, 19.0, 4.0, 4.0, c(1.0, 1.0, 1.0));
             if t.nom_etab {
-                let taille = (70.0 / (nom.chars().count().max(1) as f32 * 0.66 * 0.3528)).clamp(8.0, 16.0);
+                // majuscules grasses (≈ 0,78 em) : le nom ne doit pas toucher le titre du document
+                let taille = (68.0 / (nom.chars().count().max(1) as f32 * 0.78 * 0.3528 * p.echelle)).clamp(7.0, 16.0);
                 if droite {
                     // majuscules grasses : plus larges que la moyenne, on garde de la marge avant le repère
                     let largeur = nom.chars().count() as f32 * taille * p.echelle * 0.78 * 0.3528;

@@ -72,7 +72,8 @@ pub async fn liste(State(etat): State<App>, c: Connecte, Query(q): Query<Filtre>
                             td class=[retard.then_some("rouge")] { (pricing::date_fr(f.echeance)) }
                             td { span class={ "statut " (cl) } { (st) @if f.statut == "payee" { " " (f.date_paiement.map(pricing::date_fr).unwrap_or_default()) } } }
                             td { div.actions-ligne {
-                                a.bouton.petit href={ "/factures/" (f.id) "/pdf" } title="PDF (refait si le Word a été modifié)" { "PDF" }
+                                (super::bouton_voir(&format!("/factures/{}/pdf", f.id), &format!("Facture {}", f.numero), "petit"))
+                                a.bouton.petit href={ "/factures/" (f.id) "/pdf" } title="Télécharger le PDF (refait si le Word a été modifié)" { "PDF" }
                                 a.bouton.petit href={ "/factures/" (f.id) "/word" } title="Télécharger le Word pour le modifier" { "Word" }
                                 @if ecrire && f.statut != "annulee" {
                                     details.envoi {
@@ -178,7 +179,7 @@ fn trouve(d: &Donnees, id: i64) -> Option<Facture> {
 }
 
 /// PDF de la facture : refait si le Word a été modifié depuis, créé s'il n'existe pas encore.
-pub async fn pdf(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {
+pub async fn pdf(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Query(v): Query<super::Vue>) -> Response {
     let d = match charge(&etat, &c) {
         Ok(d) => d,
         Err(r) => return r,
@@ -196,7 +197,7 @@ pub async fn pdf(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> R
     match chemin {
         Ok(p) => {
             let _ = etat.db(None, |db| db.set_facture_fichiers(f.id, None, Some(&p.to_string_lossy())));
-            fichier(&p, "application/pdf")
+            super::fichier_mode(&p, "application/pdf", v.en_ligne())
         }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }

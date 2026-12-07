@@ -1,6 +1,6 @@
 //! Devis : liste (filtres, tri, statut), fiche avec calcul en direct, enregistrement, nouvelle version, PDF, suppression.
 
-use super::{euros, fichier, non_trouve, page, redirige, titre, App, Connecte};
+use super::{euros, non_trouve, page, redirige, titre, App, Connecte};
 use crate::db::{Devis, Ligne};
 use crate::docx;
 use crate::metier::{self, lit_date, lit_nombre, statut_devis, Donnees, STATUTS_DEVIS};
@@ -468,6 +468,7 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                             @if x.id != 0 { button type="submit" name="op" value="version" title="Copie ce devis avec la version suivante (rappel d'un devis)" { "Nouvelle version" } }
                             button type="submit" name="op" value="pdf" title="Enregistre puis télécharge le PDF" { "Enregistrer et PDF" }
                         } @else if x.id != 0 {
+                            (super::bouton_voir(&format!("/devis/{}/pdf", x.id), &format!("Devis {}", x.numero), ""))
                             a.bouton href={ "/devis/" (x.id) "/pdf" } { "Télécharger le PDF" }
                         }
                         @if x.id != 0 && c.peut_ecrire() {
@@ -499,7 +500,8 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                                             td.num { (euros(f.montant)) }
                                             td { span class={ "statut " (cl) } { (st) } }
                                             td { div.actions-ligne {
-                                                a.bouton.petit href={ "/factures/" (f.id) "/pdf" } { "PDF" }
+                                                (super::bouton_voir(&format!("/factures/{}/pdf", f.id), &format!("Facture {}", f.numero), "petit"))
+                                                a.bouton.petit href={ "/factures/" (f.id) "/pdf" } title="Télécharger" { "PDF" }
                                                 @if c.peut_ecrire() && f.statut == "emise" {
                                                     button.petit type="submit" form={ "payee-" (f.id) } { "✔ Payée" }
                                                 }
@@ -513,6 +515,7 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                             @for k in &contrats {
                                 p { span class={ "statut " (crate::metier::statut_contrat(&k.statut).1) } { (crate::metier::statut_contrat(&k.statut).0) }
                                     " · " (pricing::date_fr(k.date_creation)) " · "
+                                    (super::bouton_voir(&format!("/contrats/{}/pdf", k.id), &format!("Convention {}", x.numero), "petit")) " "
                                     a href={ "/contrats/" (k.id) "/pdf" } { "PDF" } " · " a href={ "/contrats/" (k.id) "/word" } { "Word" } }
                             }
                             @if contrats.is_empty() { p.gris { "Aucun contrat pour ce devis." } }
@@ -758,7 +761,7 @@ pub async fn edition(State(etat): State<App>, c: Connecte, headers: HeaderMap, a
 
 // ================================================================== PDF
 
-pub async fn pdf(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {
+pub async fn pdf(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Query(v): Query<super::Vue>) -> Response {
     let d = match charge(&etat, &c) {
         Ok(d) => d,
         Err(r) => return r,
@@ -768,7 +771,7 @@ pub async fn pdf(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> R
     let calc = d.calc(x);
     let out = d.docs_dir("Devis").join(format!("{} - {}.pdf", x.numero, metier::safe_name(&client.nom)));
     match crate::pdf::devis_pdf(&out, &d.entete(), x, client, d.motif(x.motif_code), &calc, &d.regles) {
-        Ok(()) => fichier(&out, "application/pdf"),
+        Ok(()) => super::fichier_mode(&out, "application/pdf", v.en_ligne()),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("PDF non créé : {e}")).into_response(),
     }
 }

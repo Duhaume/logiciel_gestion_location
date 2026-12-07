@@ -308,6 +308,7 @@ pub fn page(etat: &App, c: &Connecte, actif: &str, titre: &str, contenu: Markup)
                     form method="post" action="/deconnexion" { button.lien type="submit" { "Se déconnecter" } }
                 }
             }
+            (visionneuse())
             main {
                 @if let Some((m, err)) = flash {
                     div class={ "flash " @if err { "erreur" } @else { "ok" } } { (m) }
@@ -315,6 +316,48 @@ pub fn page(etat: &App, c: &Connecte, actif: &str, titre: &str, contenu: Markup)
                 (contenu)
             }
         }
+    }
+}
+
+/// Visionneuse de PDF (une fenêtre par-dessus la page) : s'ouvre avec les boutons `data-pdf`.
+fn visionneuse() -> Markup {
+    html! {
+        dialog #visionneuse {
+            div.barre-visionneuse {
+                strong #visionneuse-titre {}
+                span.espace {}
+                a #visionneuse-telecharger.bouton.petit href="#" { "Télécharger" }
+                button #visionneuse-imprimer.petit type="button" { "Imprimer" }
+                a #visionneuse-onglet.bouton.petit href="#" target="_blank" rel="noopener" { "Nouvel onglet" }
+                button #visionneuse-fermer.petit.principal type="button" { "Fermer" }
+            }
+            iframe #visionneuse-cadre title="Document PDF" {}
+        }
+        script { (maud::PreEscaped(r#"
+(function () {
+  const d = document.getElementById('visionneuse'), f = document.getElementById('visionneuse-cadre');
+  if (!d) return;
+  function ouvre(url, titre) {
+    const vue = url + (url.includes('?') ? '&' : '?') + 'voir=1';
+    document.getElementById('visionneuse-titre').textContent = titre || 'Document';
+    document.getElementById('visionneuse-telecharger').href = url;
+    document.getElementById('visionneuse-onglet').href = vue;
+    f.src = vue;
+    d.showModal();
+  }
+  document.addEventListener('click', function (e) {
+    const b = e.target.closest('[data-pdf]');
+    if (b) { e.preventDefault(); ouvre(b.dataset.pdf, b.dataset.titre); }
+  });
+  document.getElementById('visionneuse-fermer').onclick = () => d.close();
+  d.addEventListener('close', () => { f.src = 'about:blank'; });
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+  document.getElementById('visionneuse-imprimer').onclick = function () {
+    try { f.contentWindow.focus(); f.contentWindow.print(); }
+    catch (_) { window.open(document.getElementById('visionneuse-onglet').href, '_blank'); }
+  };
+})();
+"#)) }
     }
 }
 
@@ -403,6 +446,28 @@ pub async fn lit_envoi(mut m: axum::extract::Multipart) -> Result<(HashMap<Strin
 
 /// Téléchargement d'un fichier créé (PDF…).
 pub fn fichier(chemin: &std::path::Path, type_mime: &'static str) -> Response {
+    fichier_mode(chemin, type_mime, false)
+}
+
+/// Option `?voir=1` des PDF : affichés dans la visionneuse au lieu d'être téléchargés.
+#[derive(serde::Deserialize, Default)]
+pub struct Vue {
+    voir: Option<String>,
+}
+
+impl Vue {
+    pub fn en_ligne(&self) -> bool {
+        self.voir.is_some()
+    }
+}
+
+/// Bouton qui ouvre un PDF dans la visionneuse de l'application.
+pub fn bouton_voir(url: &str, titre: &str, classe: &str) -> Markup {
+    html! { button type="button" class=(classe) data-pdf=(url) data-titre=(titre) title="Voir le PDF" { "👁 Voir" } }
+}
+
+/// Fichier envoyé au navigateur : téléchargé, ou affiché (`en_ligne`, pour la visionneuse).
+pub fn fichier_mode(chemin: &std::path::Path, type_mime: &'static str, en_ligne: bool) -> Response {
     let type_mime = match chemin.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
         Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         Some("doc") => "application/msword",
@@ -417,7 +482,7 @@ pub fn fichier(chemin: &std::path::Path, type_mime: &'static str) -> Response {
                 .bytes()
                 .map(|b| if b.is_ascii_alphanumeric() || b".-_".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
                 .collect();
-            let dispo = format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encode}");
+            let dispo = format!("{}; filename=\"{ascii}\"; filename*=UTF-8''{encode}", if en_ligne { "inline" } else { "attachment" });
             (
                 [(header::CONTENT_TYPE, HeaderValue::from_static(type_mime)), (header::CONTENT_DISPOSITION, HeaderValue::from_str(&dispo).unwrap_or(HeaderValue::from_static("attachment")))],
                 octets,
@@ -1186,5 +1251,52 @@ mod tests_mailing {
         let mut en = String::new();
         std::io::Read::read_to_string(&mut z.by_name("Envoi groupé EN.eml").unwrap(), &mut en).unwrap();
         assert!(en.contains("Bcc: cine@club.example") && en.contains("Dear Sir or Madam"));
+    }
+}
+
+#[cfg(test)]
+mod tests_visionneuse {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn pdf_affiche_ou_telecharge() {
+        let _env = ENV_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gl-visionneuse-{}", std::process::id()));
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        db.set_param("dossier_documents", &dir.to_string_lossy()).unwrap();
+        db.set_param("modele_facture", "").unwrap();
+        db.set_param("modele_facture_acompte", "").unwrap();
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let req = Request::post("/connexion")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(format!("login={}&mdp={}", crate::demo::LOGIN, crate::demo::MDP.replace('#', "%23"))))
+            .unwrap();
+        let rep = r.clone().oneshot(req).await.unwrap();
+        let ck = rep.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+        let get = |u: String| Request::get(u).header("cookie", &ck).body(Body::empty()).unwrap();
+        let fid = etat.db(None, |db| db.factures().unwrap()[0].id);
+        let did = etat.db(None, |db| db.devis_list().unwrap()[0].id);
+        for (u, inline) in [
+            (format!("/factures/{fid}/pdf?voir=1"), true),
+            (format!("/factures/{fid}/pdf"), false),
+            (format!("/devis/{did}/pdf?voir=1"), true),
+        ] {
+            let rep = r.clone().oneshot(get(u.clone())).await.unwrap();
+            assert_eq!(rep.status(), StatusCode::OK, "{u}");
+            let dispo = rep.headers().get(header::CONTENT_DISPOSITION).unwrap().to_str().unwrap().to_string();
+            assert_eq!(dispo.starts_with("inline"), inline, "{u} : {dispo}");
+            assert!(rep.into_body().collect().await.unwrap().to_bytes().starts_with(b"%PDF"));
+        }
+        // la page des factures propose la visionneuse
+        let t = String::from_utf8_lossy(&r.clone().oneshot(get("/factures".into())).await.unwrap().into_body().collect().await.unwrap().to_bytes()).to_string();
+        assert!(t.contains(&format!("data-pdf=\"/factures/{fid}/pdf\"")) && t.contains("<dialog id=\"visionneuse\""));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
