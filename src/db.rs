@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS tarifs (
     prix      REAL NOT NULL,
     PRIMARY KEY (categorie, code)
 );
+-- nouvelle grille de tarifs, appliquée aux locations à partir de la date « tarifs_futurs_des »
+CREATE TABLE IF NOT EXISTS tarifs_futurs (
+    categorie TEXT NOT NULL CHECK (categorie IN ('studio','foyer','reunion','technicien')),
+    code      REAL NOT NULL,
+    libelle   TEXT NOT NULL DEFAULT '',
+    prix      REAL NOT NULL,
+    PRIMARY KEY (categorie, code)
+);
 CREATE TABLE IF NOT EXISTS devis (
     id             INTEGER PRIMARY KEY,
     numero         TEXT NOT NULL UNIQUE,
@@ -568,31 +576,68 @@ impl Db {
         Ok(())
     }
     pub fn tarifs(&self) -> Res<Vec<Tarif>> {
+        self.tarifs_grille(false)
+    }
+    pub fn tarifs_futurs(&self) -> Res<Vec<Tarif>> {
+        self.tarifs_grille(true)
+    }
+    fn table_tarifs(futurs: bool) -> &'static str {
+        if futurs { "tarifs_futurs" } else { "tarifs" }
+    }
+    pub fn tarifs_grille(&self, futurs: bool) -> Res<Vec<Tarif>> {
         let mut st = self
             .conn
-            .prepare("SELECT categorie,code,libelle,prix FROM tarifs ORDER BY categorie,code")
+            .prepare(&format!("SELECT categorie,code,libelle,prix FROM {} ORDER BY categorie,code", Self::table_tarifs(futurs)))
             .map_err(e)?;
         let rows = st
             .query_map([], |r| Ok(Tarif { categorie: r.get(0)?, code: r.get(1)?, libelle: r.get(2)?, prix: r.get(3)? }))
             .map_err(e)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(e)
     }
-    pub fn save_tarif(&self, t: &Tarif) -> Res<()> {
+    pub fn save_tarif_grille(&self, t: &Tarif, futurs: bool) -> Res<()> {
         self.admin()?;
         self.conn
             .execute(
-                "INSERT INTO tarifs(categorie,code,libelle,prix) VALUES (?1,?2,?3,?4)
-                 ON CONFLICT(categorie,code) DO UPDATE SET libelle=excluded.libelle, prix=excluded.prix",
+                &format!(
+                    "INSERT INTO {}(categorie,code,libelle,prix) VALUES (?1,?2,?3,?4)
+                     ON CONFLICT(categorie,code) DO UPDATE SET libelle=excluded.libelle, prix=excluded.prix",
+                    Self::table_tarifs(futurs)
+                ),
                 params![t.categorie, t.code, t.libelle, t.prix],
             )
             .map_err(e)?;
         Ok(())
     }
-    pub fn delete_tarif(&self, cat: &str, code: f64) -> Res<()> {
+    pub fn delete_tarif_grille(&self, cat: &str, code: f64, futurs: bool) -> Res<()> {
         self.admin()?;
         self.conn
-            .execute("DELETE FROM tarifs WHERE categorie=?1 AND code=?2", params![cat, code])
+            .execute(&format!("DELETE FROM {} WHERE categorie=?1 AND code=?2", Self::table_tarifs(futurs)), params![cat, code])
             .map_err(e)?;
+        Ok(())
+    }
+    /// Nouvelle grille = copie de la grille actuelle (pour la modifier ensuite).
+    pub fn copie_tarifs_vers_futurs(&self) -> Res<usize> {
+        self.admin()?;
+        self.conn.execute("DELETE FROM tarifs_futurs", []).map_err(e)?;
+        self.conn.execute("INSERT INTO tarifs_futurs SELECT * FROM tarifs", []).map_err(e)
+    }
+    /// La nouvelle grille devient la grille actuelle (après la date de passage, pour repartir propre).
+    pub fn bascule_tarifs_futurs(&self) -> Res<usize> {
+        self.admin()?;
+        let n: i64 = self.conn.query_row("SELECT COUNT(*) FROM tarifs_futurs", [], |r| r.get(0)).map_err(e)?;
+        if n == 0 {
+            return Err("La nouvelle grille est vide.".into());
+        }
+        self.conn.execute("DELETE FROM tarifs", []).map_err(e)?;
+        let n = self.conn.execute("INSERT INTO tarifs SELECT * FROM tarifs_futurs", []).map_err(e)?;
+        self.conn.execute("DELETE FROM tarifs_futurs", []).map_err(e)?;
+        self.set_param("tarifs_futurs_des", "")?;
+        Ok(n)
+    }
+    pub fn vide_tarifs_futurs(&self) -> Res<()> {
+        self.admin()?;
+        self.conn.execute("DELETE FROM tarifs_futurs", []).map_err(e)?;
+        self.set_param("tarifs_futurs_des", "")?;
         Ok(())
     }
 

@@ -245,3 +245,6 @@ dialog#visionneuse::backdrop { background: rgba(30, 20, 20, .55); }
 pre.memo { background: #f6f4f2; border-radius: 6px; padding: 8px 10px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
 .message.avertissement { background: #faeede; border: 1px solid #ecd2ae; color: #8c500a; padding: 8px 10px; border-radius: 6px; margin: 8px 0; }
 #sauvegardes form { display: inline; }
+.marque.logo-seul { justify-content: center; }
+.marque.logo-seul img { max-height: 64px; max-width: 100%; }
+form.connexion .marque.logo-seul img { max-height: 90px; }

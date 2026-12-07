@@ -389,6 +389,31 @@ mod tests {
     }
 
     #[test]
+    fn deux_grilles_de_tarifs() {
+        let (mut db, d, x) = donnees();
+        let avant = d.calc(&x).total;
+        db.role = Some(crate::comptes::Role::Admin);
+        db.copie_tarifs_vers_futurs().unwrap();
+        let t = db.tarifs_futurs().unwrap().into_iter().find(|t| t.categorie == "studio" && t.code == 1.0).unwrap();
+        db.save_tarif_grille(&crate::db::Tarif { prix: t.prix + 200.0, ..t }, true).unwrap();
+        // date de passage après la location : tarifs actuels
+        db.set_param("tarifs_futurs_des", &(x.jours[0] + chrono::Duration::days(1)).format("%Y-%m-%d").to_string()).unwrap();
+        let d = Donnees::charge(&db).unwrap();
+        assert!(!d.nouveaux_tarifs(&x));
+        assert_eq!(d.calc(&x).total, avant);
+        // le jour de la location : nouveaux tarifs
+        db.set_param("tarifs_futurs_des", &x.jours[0].format("%Y-%m-%d").to_string()).unwrap();
+        let d = Donnees::charge(&db).unwrap();
+        assert!(d.nouveaux_tarifs(&x));
+        assert_eq!(d.calc(&x).total, avant + 200.0);
+        // bascule : la nouvelle grille devient la grille actuelle
+        db.bascule_tarifs_futurs().unwrap();
+        let d = Donnees::charge(&db).unwrap();
+        assert!(d.tarifs_futurs.is_empty() && d.tarifs_des.is_none());
+        assert_eq!(d.calc(&x).total, avant + 200.0);
+    }
+
+    #[test]
     fn convention_en_soiree() {
         let (_db, d, mut x) = donnees();
         let v = valeurs_contrat(&d, &x);

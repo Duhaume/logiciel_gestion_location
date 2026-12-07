@@ -59,12 +59,31 @@ fn code_txt(x: f64) -> String {
 
 // ================================================================== tarifs & motifs
 
-pub async fn tarifs(State(etat): State<App>, c: Connecte) -> Response {
+#[derive(Deserialize, Default)]
+pub struct Grille {
+    #[serde(default)]
+    grille: String,
+}
+
+impl Grille {
+    fn futurs(&self) -> bool {
+        self.grille == "futurs"
+    }
+    fn url(&self) -> &'static str {
+        if self.futurs() { "/tarifs?grille=futurs" } else { "/tarifs" }
+    }
+}
+
+pub async fn tarifs(State(etat): State<App>, c: Connecte, axum::extract::Query(g): axum::extract::Query<Grille>) -> Response {
     let d = match charge(&etat, &c, "tarifs") {
         Ok(d) => d,
         Err(r) => return r,
     };
     let admin = c.role() == Role::Admin;
+    let futurs = g.futurs();
+    let grille = if futurs { &d.tarifs_futurs } else { &d.tarifs };
+    let gq = if futurs { "?grille=futurs" } else { "" };
+    let des = d.tarifs_des.map(|x| x.format("%d/%m/%Y").to_string());
     let prochain_motif = d.motifs.iter().map(|m| m.code).max().unwrap_or(100) + 1;
     page(
         &etat,
@@ -74,18 +93,54 @@ pub async fn tarifs(State(etat): State<App>, c: Connecte) -> Response {
         html! {
             (titre("Tarifs & motifs", "Grilles de prix utilisées par le calcul des devis."))
             @if !admin { p.message.gris { "Seuls les administrateurs peuvent modifier les tarifs, les règles et les motifs." } }
+            nav.onglets {
+                a.actif[!futurs] href="/tarifs" { "Tarifs actuels" }
+                a.actif[futurs] href="/tarifs?grille=futurs" {
+                    "Nouveaux tarifs"
+                    @if let Some(x) = &des { " (dès le " (x) ")" }
+                }
+            }
+            @if futurs {
+                div.carte {
+                    h3 { "Nouvelle grille de tarifs" }
+                    p.gris { "Utilisée pour les locations qui commencent à partir de la date ci-dessous (date du premier jour de location, ou du devis s'il n'a pas de date). Les locations avant cette date gardent les tarifs actuels. Les règles (tapis, surtaxe, acompte…) restent communes." }
+                    @if admin {
+                        form.barre method="post" action="/tarifs/futurs/date" {
+                            label { "Appliquer aux locations à partir du " input type="date" name="des" value=(d.p("tarifs_futurs_des")) required; }
+                            button.principal type="submit" { "Enregistrer la date" }
+                        }
+                        div.barre {
+                            (bouton_post("/tarifs/futurs/copier", "Repartir des tarifs actuels", "", Some("Remplacer la nouvelle grille par une copie des tarifs actuels ?")))
+                            @if !d.tarifs_futurs.is_empty() {
+                                (bouton_post("/tarifs/futurs/basculer", "En faire les tarifs actuels", "", Some("Remplacer les tarifs actuels par cette nouvelle grille ? (à faire une fois la date passée et les anciens devis terminés : leurs montants seraient recalculés avec les nouveaux prix)")))
+                                (bouton_post("/tarifs/futurs/vider", "Supprimer la nouvelle grille", "danger", Some("Supprimer la nouvelle grille et sa date ?")))
+                            }
+                        }
+                    }
+                    @if d.tarifs_futurs.is_empty() {
+                        p.message.avertissement { "La nouvelle grille est vide : cliquez sur « Repartir des tarifs actuels » puis modifiez les prix." }
+                    } @else if d.tarifs_des.is_none() {
+                        p.message.avertissement { "Indiquez la date à partir de laquelle ces tarifs s'appliquent." }
+                    }
+                }
+            } @else if let Some(x) = &des {
+                @if !d.tarifs_futurs.is_empty() {
+                    p.message.gris { "Ces tarifs s'appliquent aux locations jusqu'au " (x) " (exclu). Ensuite : " a href="/tarifs?grille=futurs" { "nouveaux tarifs" } "." }
+                }
+            }
             div.grille-cartes {
                 @for (cat, libelle) in CATEGORIES {
                     div.carte {
                         h3 { (libelle) }
                         table.mini {
                             tr { th { "Code" } th { "Libellé" } th { "Prix (€)" } th {} }
-                            @for t in d.tarifs.iter().filter(|t| t.categorie == cat) {
+                            @for t in grille.iter().filter(|t| t.categorie == cat) {
                                 tr {
                                     @if admin {
                                         td { (code_txt(t.code)) }
                                         td colspan="3" {
                                             form.ligne-tarif method="post" action="/tarifs" {
+                                                input type="hidden" name="grille" value=(g.grille);
                                                 input type="hidden" name="categorie" value=(cat);
                                                 input type="hidden" name="code" value=(code_txt(t.code));
                                                 input name="libelle" value=(t.libelle);
@@ -93,7 +148,7 @@ pub async fn tarifs(State(etat): State<App>, c: Connecte) -> Response {
                                                 button.petit type="submit" title="Enregistrer" { "✔" }
                                             }
                                             @if t.code != 0.0 {
-                                                (bouton_post(&format!("/tarifs/{cat}/{}/supprimer", code_txt(t.code).replace(',', ".")), "✕", "petit danger", Some(&format!("Supprimer le tarif « {} » ?", t.libelle))))
+                                                (bouton_post(&format!("/tarifs/{cat}/{}/supprimer{gq}", code_txt(t.code).replace(',', ".")), "✕", "petit danger", Some(&format!("Supprimer le tarif « {} » ?", t.libelle))))
                                             }
                                         }
                                     } @else {
@@ -107,8 +162,9 @@ pub async fn tarifs(State(etat): State<App>, c: Connecte) -> Response {
             }
             @if admin {
                 div.carte {
-                    h3 { "Ajouter un tarif" }
+                    h3 { "Ajouter un tarif" @if futurs { " (nouvelle grille)" } }
                     form.barre method="post" action="/tarifs" {
+                        input type="hidden" name="grille" value=(g.grille);
                         select name="categorie" { @for (cat, libelle) in CATEGORIES { option value=(cat) { (libelle.split(" — ").next().unwrap_or(libelle)) } } }
                         input.court name="code" placeholder="Code" inputmode="decimal" required;
                         input name="libelle" placeholder="Libellé" required;
@@ -168,6 +224,8 @@ pub async fn tarifs(State(etat): State<App>, c: Connecte) -> Response {
 
 #[derive(Deserialize)]
 pub struct FormTarif {
+    #[serde(default)]
+    grille: String,
     categorie: String,
     code: String,
     libelle: String,
@@ -178,18 +236,52 @@ pub async fn enregistre_tarif(State(etat): State<App>, c: Connecte, Form(f): For
     let r = match (lit_nombre(&f.code).filter(|x| (0.0..=99.0).contains(x)), lit_nombre(&f.prix).filter(|x| *x >= 0.0)) {
         (Some(code), Some(prix)) if CATEGORIES.iter().any(|(k, _)| *k == f.categorie) => {
             let t = Tarif { categorie: f.categorie.clone(), code, libelle: f.libelle.trim().into(), prix };
-            etat.db(Some(c.role()), |db| db.save_tarif(&t)).map(|_| format!("Tarif « {} » enregistré.", t.libelle))
+            let futurs = f.grille == "futurs";
+            etat.db(Some(c.role()), |db| db.save_tarif_grille(&t, futurs))
+                .map(|_| format!("Tarif « {} » enregistré{}.", t.libelle, if futurs { " (nouvelle grille)" } else { "" }))
         }
         _ => Err("Indiquez un code (0 à 99) et un prix.".into()),
     };
+    resultat(&etat, &c, r, Grille { grille: f.grille }.url())
+}
+
+pub async fn supprime_tarif(State(etat): State<App>, c: Connecte, Path((cat, code)): Path<(String, String)>, axum::extract::Query(g): axum::extract::Query<Grille>) -> Response {
+    let r = match lit_nombre(&code) {
+        Some(code) if code != 0.0 => etat.db(Some(c.role()), |db| db.delete_tarif_grille(&cat, code, g.futurs())).map(|_| "Tarif supprimé.".to_string()),
+        _ => Err("Ce tarif ne peut pas être supprimé.".into()),
+    };
+    resultat(&etat, &c, r, g.url())
+}
+
+#[derive(Deserialize)]
+pub struct FormDateTarifs {
+    des: String,
+}
+
+pub async fn date_tarifs_futurs(State(etat): State<App>, c: Connecte, Form(f): Form<FormDateTarifs>) -> Response {
+    let r = match chrono::NaiveDate::parse_from_str(f.des.trim(), "%Y-%m-%d") {
+        Ok(des) => etat.db(Some(c.role()), |db| {
+            db.admin()?;
+            db.set_param("tarifs_futurs_des", &des.format("%Y-%m-%d").to_string())?;
+            Ok(format!("Nouveaux tarifs appliqués aux locations à partir du {}.", des.format("%d/%m/%Y")))
+        }),
+        Err(_) => Err("Date invalide.".into()),
+    };
+    resultat(&etat, &c, r, "/tarifs?grille=futurs")
+}
+
+pub async fn copie_tarifs_futurs(State(etat): State<App>, c: Connecte) -> Response {
+    let r = etat.db(Some(c.role()), |db| db.copie_tarifs_vers_futurs()).map(|n| format!("Nouvelle grille créée à partir des tarifs actuels ({n} tarifs) : modifiez les prix."));
+    resultat(&etat, &c, r, "/tarifs?grille=futurs")
+}
+
+pub async fn bascule_tarifs_futurs(State(etat): State<App>, c: Connecte) -> Response {
+    let r = etat.db(Some(c.role()), |db| db.bascule_tarifs_futurs()).map(|n| format!("La nouvelle grille ({n} tarifs) est maintenant la grille actuelle."));
     resultat(&etat, &c, r, "/tarifs")
 }
 
-pub async fn supprime_tarif(State(etat): State<App>, c: Connecte, Path((cat, code)): Path<(String, String)>) -> Response {
-    let r = match lit_nombre(&code) {
-        Some(code) if code != 0.0 => etat.db(Some(c.role()), |db| db.delete_tarif(&cat, code)).map(|_| "Tarif supprimé.".to_string()),
-        _ => Err("Ce tarif ne peut pas être supprimé.".into()),
-    };
+pub async fn vide_tarifs_futurs(State(etat): State<App>, c: Connecte) -> Response {
+    let r = etat.db(Some(c.role()), |db| db.vide_tarifs_futurs()).map(|_| "Nouvelle grille supprimée.".to_string());
     resultat(&etat, &c, r, "/tarifs")
 }
 

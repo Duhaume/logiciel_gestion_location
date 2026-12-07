@@ -346,7 +346,7 @@ mod tests {
         // droits : gestion
         db.role = Some(Role::Gestion);
         assert!(db.save_client(&Client { nom: "Y".into(), ..Default::default() }).is_ok());
-        assert!(db.save_tarif(&Tarif { categorie: "studio".into(), code: 1.0, libelle: "x".into(), prix: 1.0 }).is_err());
+        assert!(db.save_tarif_grille(&Tarif { categorie: "studio".into(), code: 1.0, libelle: "x".into(), prix: 1.0 }, false).is_err());
         assert!(db.set_param("modele_contrat", "/x.docx").is_ok());
         assert!(db.set_param("iban", "x").is_err());
 

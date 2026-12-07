@@ -38,9 +38,10 @@ fn ecran(etat: &App, f: &FormConnexion, erreur: Option<(&str, bool)>) -> Markup 
         "Connexion",
         html! {
             form.carte.connexion method="post" action="/connexion" {
-                div.marque {
-                    @if logo { img src="/logo" alt=""; } @else { span.pastille {} }
-                    h1 { (etab) }
+                @if logo {
+                    div.marque.logo-seul { img src="/logo" alt=(etab); }
+                } @else {
+                    div.marque { span.pastille {} h1 { (etab) } }
                 }
                 @if premier {
                     h2 { "Première utilisation : créez le compte administrateur" }

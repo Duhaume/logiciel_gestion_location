@@ -304,12 +304,13 @@ fn nombre_txt(x: f64) -> String {
     code_txt(x).replace('.', ",")
 }
 
-fn choix_tarif(d: &Donnees, nom: &str, cat: &str, val: f64) -> Markup {
-    let connu = d.tarifs.iter().any(|t| t.categorie == cat && (t.code - val).abs() < 1e-6);
+fn choix_tarif(d: &Donnees, x: &Devis, nom: &str, cat: &str, val: f64) -> Markup {
+    let grille = d.tarifs_pour(x);
+    let connu = grille.iter().any(|t| t.categorie == cat && (t.code - val).abs() < 1e-6);
     html! {
         select name=(nom) {
             @if !connu { option value=(code_txt(val)) selected { "code " (code_txt(val)) " (absent des tarifs)" } }
-            @for t in d.tarifs.iter().filter(|t| t.categorie == cat) {
+            @for t in grille.iter().filter(|t| t.categorie == cat) {
                 option value=(code_txt(t.code)) selected[(t.code - val).abs() < 1e-6] { (t.libelle) " — " (euros(t.prix)) }
             }
         }
@@ -371,10 +372,14 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                             option value="" selected[x.motif_code.is_none()] { "Choisir…" }
                             @for m in &d.motifs { option value=(m.code) selected[x.motif_code == Some(m.code)] { (m.code) " - " (m.fr) " / " (m.de) } }
                         }
-                        label { "Salle principale" } (choix_tarif(d, "studio", "studio", x.studio))
-                        label { "Foyer" } (choix_tarif(d, "foyer", "foyer", x.foyer))
-                        label { "Salle de réunion" } (choix_tarif(d, "reunion", "reunion", x.reunion))
-                        label { "Technicien" } (choix_tarif(d, "technicien", "technicien", x.technicien as f64))
+                        label { "Salle principale" } (choix_tarif(d, x, "studio", "studio", x.studio))
+                        label { "Foyer" } (choix_tarif(d, x, "foyer", "foyer", x.foyer))
+                        label { "Salle de réunion" } (choix_tarif(d, x, "reunion", "reunion", x.reunion))
+                        label { "Technicien" } (choix_tarif(d, x, "technicien", "technicien", x.technicien as f64))
+                        @if let Some(des) = d.tarifs_des.filter(|_| !d.tarifs_futurs.is_empty()) {
+                            span {}
+                            span.gris.petit { @if d.nouveaux_tarifs(x) { "Nouveaux tarifs (locations à partir du " (des.format("%d/%m/%Y")) ")" } @else { "Tarifs actuels (nouveaux tarifs pour les locations à partir du " (des.format("%d/%m/%Y")) ")" } }
+                        }
                         label for="surtaxe" { "Surtaxe" }
                         span { input #surtaxe.court type="number" name="surtaxe" min="0" max="50" value=(x.surtaxe); span.gris { " × " (euros(r.surtaxe_unite)) } }
                         label for="remise" { "Remise" }

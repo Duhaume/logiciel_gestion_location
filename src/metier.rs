@@ -155,7 +155,7 @@ pub fn charge_params(db: &Db) -> BTreeMap<String, String> {
         }
         params.insert(k.to_string(), val);
     }
-    for k in ["verrou_minutes", "devis_tri", "annees_ajoutees", "factures_pdf_integre", "convention_md", "convention_integree", "convention_titre", "convention_adresses"].into_iter()
+    for k in ["verrou_minutes", "devis_tri", "annees_ajoutees", "factures_pdf_integre", "convention_md", "convention_integree", "convention_titre", "convention_adresses", "tarifs_futurs_des"].into_iter()
         .chain(crate::pdf::TRAME_CLES.iter().map(|t| t.0))
         .chain(crate::mails::CLES_MAIL.iter().map(|t| t.0))
         .chain([crate::mails::CLE_MDP])
@@ -189,6 +189,9 @@ pub struct Donnees {
     pub clients: Vec<Client>,
     pub motifs: Vec<Motif>,
     pub tarifs: Vec<Tarif>,
+    /// nouvelle grille, appliquée aux locations à partir de `tarifs_des`
+    pub tarifs_futurs: Vec<Tarif>,
+    pub tarifs_des: Option<NaiveDate>,
     pub devis: Vec<Devis>,
     pub factures: Vec<Facture>,
     pub contrats: Vec<Contrat>,
@@ -206,10 +209,11 @@ impl Donnees {
         Ok(Donnees {
             today: Local::now().date_naive(),
             regles,
-            params,
             clients: db.clients()?,
             motifs: db.motifs()?,
             tarifs: db.tarifs()?,
+            tarifs_futurs: db.tarifs_futurs()?,
+            tarifs_des: NaiveDate::parse_from_str(params.get("tarifs_futurs_des").map(|s| s.as_str()).unwrap_or(""), "%Y-%m-%d").ok(),
             devis: db.devis_list()?,
             factures: db.factures()?,
             contrats: db.contrats()?,
@@ -218,6 +222,7 @@ impl Donnees {
             labels: db.charge_labels()?,
             previsions: db.previsions()?,
             envois: db.envois(None)?,
+            params,
         })
     }
 
@@ -272,8 +277,19 @@ impl Donnees {
     pub fn devis_by_id(&self, id: i64) -> Option<&Devis> {
         self.devis.iter().find(|d| d.id == id)
     }
+    /// Vrai si la location tombe sous la nouvelle grille (date de la location, sinon du devis).
+    pub fn nouveaux_tarifs(&self, d: &Devis) -> bool {
+        match self.tarifs_des {
+            Some(des) if !self.tarifs_futurs.is_empty() => d.premier_jour().unwrap_or(d.date_devis) >= des,
+            _ => false,
+        }
+    }
+    /// Grille de tarifs qui s'applique à ce devis.
+    pub fn tarifs_pour(&self, d: &Devis) -> &[Tarif] {
+        if self.nouveaux_tarifs(d) { &self.tarifs_futurs } else { &self.tarifs }
+    }
     pub fn calc(&self, d: &Devis) -> pricing::Calcul {
-        pricing::calcule(d, &self.tarifs, &self.regles)
+        pricing::calcule(d, self.tarifs_pour(d), &self.regles)
     }
     pub fn facture_sum(&self, devis_id: i64, genre: Option<&str>) -> f64 {
         self.factures

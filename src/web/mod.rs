@@ -145,6 +145,10 @@ pub fn routes(etat: App) -> Router {
         .route("/lots/arreter", post(lots::arrete))
         .route("/tarifs", get(reglages::tarifs).post(reglages::enregistre_tarif))
         .route("/tarifs/regles", post(reglages::enregistre_regles))
+        .route("/tarifs/futurs/date", post(reglages::date_tarifs_futurs))
+        .route("/tarifs/futurs/copier", post(reglages::copie_tarifs_futurs))
+        .route("/tarifs/futurs/basculer", post(reglages::bascule_tarifs_futurs))
+        .route("/tarifs/futurs/vider", post(reglages::vide_tarifs_futurs))
         .route("/tarifs/{cat}/{code}/supprimer", post(reglages::supprime_tarif))
         .route("/motifs", post(reglages::enregistre_motif))
         .route("/parametres", get(reglages::parametres))
@@ -295,9 +299,13 @@ pub fn page(etat: &App, c: &Connecte, actif: &str, titre: &str, contenu: Markup)
         (tete(titre))
         body {
             nav.lateral {
-                a.marque href="/" {
-                    @if logo { img src="/logo" alt=""; } @else { span.pastille {} }
-                    span { strong { (etab) } br; small { "Locations · devis · factures" } }
+                @if logo {
+                    a.marque.logo-seul href="/" title=(etab) { img src="/logo" alt=(etab); }
+                } @else {
+                    a.marque href="/" {
+                        span.pastille {}
+                        span { strong { (etab) } br; small { "Locations · devis · factures" } }
+                    }
                 }
                 ul {
                     @for (cle, libelle, lien, fait) in PAGES {
