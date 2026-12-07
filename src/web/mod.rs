@@ -4,12 +4,13 @@ mod clients;
 mod connexion;
 mod annees;
 mod contrats;
+mod convention;
 mod devis;
 mod factures;
 mod lots;
 mod mailing;
 mod mails;
-mod mise_en_page;
+pub(crate) mod mise_en_page;
 mod reglages;
 mod tableau;
 
@@ -121,6 +122,10 @@ pub fn routes(etat: App) -> Router {
         .route("/documents/{id}", get(factures::document))
         .route("/modeles/{cle}", post(contrats::envoie_modele))
         .route("/contrats", get(contrats::ecran))
+        .route("/contrats/modele", get(convention::ecran).post(convention::enregistre))
+        .route("/contrats/modele/apercu", post(convention::apercu))
+        .route("/contrats/modele/import", post(convention::importe))
+        .route("/contrats/modele/defaut", post(convention::defaut))
         .route("/contrats/generer", post(contrats::genere))
         .route("/contrats/{id}/pdf", get(contrats::pdf))
         .route("/contrats/{id}/word", get(contrats::word).post(contrats::remplace_word))

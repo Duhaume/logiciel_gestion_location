@@ -41,7 +41,10 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
         "contrats",
         "Contrats",
         html! {
-            (titre("Contrats", "Conventions de mise à disposition générées à partir de votre modèle Word."))
+            (titre("Contrats", if documents::convention_integree(&d) { "Conventions de mise à disposition, mises en page comme les devis et factures." } else { "Conventions de mise à disposition générées à partir de votre modèle Word." }))
+            @if c.role() == crate::comptes::Role::Admin {
+                p { a.bouton.petit href="/contrats/modele" { "✎ Modèle de convention (texte / Markdown)" } }
+            }
             (telechargement(q.dl.as_deref()))
             @if ecrire {
                 form.barre method="get" action="/contrats" {
@@ -63,6 +66,10 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                 @let _ = cles.sort_by_key(|k| (!utilises.contains(&docx::norm(k)), (*k).clone()));
                 div.carte {
                     h3 { "Convention pour " span.mono { (x.numero) } " — " (d.client_nom(x.client_id)) }
+                    @if documents::convention_integree(&d) {
+                        div.ligne-modele { span { strong { "Modèle : " } "convention intégrée (texte)" }
+                            @if c.role() == crate::comptes::Role::Admin { a.bouton.petit href="/contrats/modele" { "Modifier le texte" } } }
+                    } @else {
                     div.ligne-modele {
                         span { strong { "Modèle Word : " }
                             @if p.modele.is_empty() { "aucun modèle choisi" }
@@ -73,6 +80,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                             input type="file" name="fichier" accept=".docx,.doc" required;
                             button.petit type="submit" { "Envoyer un autre modèle" }
                         }
+                    }
                     }
                     @if let Some(e) = &p.erreur_modele { p.message.rouge { (e) } }
                     @if !p.champs_modele.is_empty() {
@@ -96,7 +104,9 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                             }
                         }
                         div.actions {
-                            label.case { input type="checkbox" name="pdf" value="1" checked; "Archiver aussi en PDF" }
+                            @if !documents::convention_integree(&d) {
+                                label.case { input type="checkbox" name="pdf" value="1" checked; "Archiver aussi en PDF" }
+                            }
                             button.principal type="submit" disabled[p.modele.is_empty()] { "Générer le contrat" }
                             a.bouton href="/contrats" { "Fermer" }
                         }
@@ -113,18 +123,21 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                         @let x = d.devis_by_id(k.devis_id);
                         @let (st, cl) = statut_contrat(&k.statut);
                         @let a_pdf = k.pdf.as_ref().map(|p| std::path::Path::new(p).exists()).unwrap_or(false);
+                        @let seul_pdf = k.fichier.to_lowercase().ends_with(".pdf");
                         tr {
                             td { (pricing::date_fr(k.date_creation)) }
                             td { @if let Some(x) = x { a.mono href={ "/devis/" (x.id) } { (x.numero) } } }
                             td { (x.map(|x| d.client_nom(x.client_id)).unwrap_or_default()) }
                             td { (std::path::Path::new(&k.fichier).file_stem().map(|f| f.to_string_lossy().to_string()).unwrap_or_default())
-                                 br; small class=(if a_pdf { "vert" } else { "gris" }) { @if a_pdf { "Word + PDF" } @else { "Word" } } }
+                                 br; small class=(if a_pdf { "vert" } else { "gris" }) { @if seul_pdf { "PDF (texte intégré)" } @else if a_pdf { "Word + PDF" } @else { "Word" } } }
                             td { span class={ "statut " (cl) } { (st) } }
                             td { div.actions-ligne {
                                 (super::bouton_voir(&format!("/contrats/{}/pdf", k.id), &format!("Convention {}", x.map(|x| x.numero.clone()).unwrap_or_default()), "petit"))
                                 a.bouton.petit href={ "/contrats/" (k.id) "/pdf" } title="Télécharger le PDF (refait si le Word a été modifié)" { "PDF" }
+                                @if !seul_pdf {
                                 a.bouton.petit href={ "/contrats/" (k.id) "/word" } title="Télécharger le Word pour le modifier" { "Word" }
-                                @if ecrire {
+                                }
+                                @if ecrire && !seul_pdf {
                                     details.envoi {
                                         summary.bouton.petit title="Renvoyer le Word modifié" { "↑" }
                                         form method="post" action={ "/contrats/" (k.id) "/word" } enctype="multipart/form-data" {
@@ -171,7 +184,7 @@ pub async fn genere(State(etat): State<App>, c: Connecte, axum_extra::extract::F
         let k = Contrat {
             id: 0,
             devis_id: x.id,
-            modele: d.p("modele_contrat"),
+            modele: if documents::convention_integree(&d) { "convention intégrée".into() } else { d.p("modele_contrat") },
             fichier: cree.word.to_string_lossy().to_string(),
             date_creation: d.today,
             statut: "genere".into(),

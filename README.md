@@ -18,13 +18,13 @@ Base de données SQLite dans un seul fichier. Déploiement par Docker.
 | Dossier clients | fiches clients |
 | Devis | calcul automatique avec la grille tarifaire, tri, filtres par année, statut, PDF bilingue |
 | Factures | acompte / solde / totale, en Word (modifiable) et PDF, suivi des paiements |
-| Contrats | convention remplie depuis votre modèle Word, Word + PDF |
+| Contrats | convention depuis votre modèle Word (Word + PDF), ou texte intégré en Markdown (import .md / .txt / .docx) mis en page avec la trame des factures, aperçu en direct |
 | Créer en lot | contrats et factures pour plusieurs devis d'un coup |
 | Recettes, Charges, Bilan | recettes par année, dépenses, résultat, prévisionnel, export CSV |
 | Tarifs & motifs | grille de prix et motifs FR/DE modifiables |
 | Paramètres | en-tête des documents, logos, modèles Word, import de l'ancien classeur, historique, sauvegarde téléchargeable |
 | Mails | mail d'un devis dans la langue du client (FR / DE / EN, fiche client) : devis / convention / factures en pièces jointes ; envoi groupé personnalisé à plusieurs clients ; envoi direct (SMTP) ou fichier .eml ; journal ; modèles ; relance des factures en retard |
-| Mise en page | trame des factures et de l'en-tête des devis (couleurs, logo, titres, textes, blocs), aperçu PDF en direct |
+| Mise en page | trame des factures et de l'en-tête des devis (couleurs, deux logos (en haut ou en pied), titres, textes, blocs), aperçu PDF en direct |
 | Comptes utilisateurs | comptes, rôles (Administrateur, Gestion, Consultation), journal des connexions |
 
 Un devis dont l'événement est passé depuis plus d'un mois est verrouillé (on peut encore le facturer).

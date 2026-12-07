@@ -198,7 +198,10 @@ pub async fn lance(State(etat): State<App>, c: Connecte, axum_extra::extract::Fo
         Some("Cochez au moins un devis.".to_string())
     } else if !contrat && genre.is_empty() {
         Some("Choisissez un contrat et/ou une facture à créer.".into())
-    } else if contrat && etat.db(None, |db| db.param("modele_contrat")).unwrap_or_default().trim().is_empty() {
+    } else if contrat
+        && etat.db(None, |db| db.param("convention_integree")).as_deref() != Some("1")
+        && etat.db(None, |db| db.param("modele_contrat")).unwrap_or_default().trim().is_empty()
+    {
         Some("Envoyez d'abord le modèle Word de la convention (page Contrats).".into())
     } else {
         None
@@ -249,7 +252,7 @@ fn traite(etat: &App, role: Role, ids: &[i64], contrat: bool, genre: &str, pdf: 
                     let k = Contrat {
                         id: 0,
                         devis_id: x.id,
-                        modele: d.p("modele_contrat"),
+                        modele: if documents::convention_integree(&d) { "convention intégrée".into() } else { d.p("modele_contrat") },
                         fichier: cree.word.to_string_lossy().to_string(),
                         date_creation: d.today,
                         statut: "genere".into(),

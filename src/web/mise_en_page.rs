@@ -73,8 +73,13 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                             label.case { input type="radio" name="trame_logo_droite" value="0" checked[v("trame_logo_droite") != "1"]; "à gauche" }
                             label.case { input type="radio" name="trame_logo_droite" value="1" checked[v("trame_logo_droite") == "1"]; "à droite" }
                         }
+                        div.barre {
+                            span { "Second logo :" }
+                            label.case { input type="radio" name="trame_logo2_haut" value="0" checked[v("trame_logo2_haut") != "1"]; "en pied de page" }
+                            label.case { input type="radio" name="trame_logo2_haut" value="1" checked[v("trame_logo2_haut") == "1"]; "en haut, à côté du premier" }
+                        }
                         div.grille2 {
-                            label { "Hauteur du logo : " output #h-logo { (v("trame_logo_hauteur")) } " mm"
+                            label { "Hauteur des logos : " output #h-logo { (v("trame_logo_hauteur")) } " mm"
                                 input type="range" name="trame_logo_hauteur" min="8" max="30" step="1" value=(v("trame_logo_hauteur")) oninput="document.getElementById('h-logo').value=this.value"; }
                             label { "Taille des textes : " output #t-texte { (v("trame_echelle")) } " %"
                                 input type="range" name="trame_echelle" min="85" max="115" step="5" value=(v("trame_echelle")) oninput="document.getElementById('t-texte').value=this.value"; }
@@ -102,7 +107,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                         h3 { "Blocs affichés" }
                         (case("trame_banque", "Coordonnées bancaires (banque, IBAN, BIC)", &v("trame_banque")))
                         (case("trame_tva", "Mention TVA", &v("trame_tva")))
-                        (case("trame_pied", "Pied de page (texte et logo secondaire)", &v("trame_pied")))
+                        (case("trame_pied", "Pied de page (texte, et second logo s'il est en bas)", &v("trame_pied")))
                         @if modele_word {
                             h3 { "Modèles Word" }
                             input type="hidden" name="factures_option" value="1";
@@ -187,19 +192,8 @@ pub async fn defaut(State(etat): State<App>, c: Connecte) -> Response {
 }
 
 /// Aperçu PDF avec les réglages en cours de saisie (rien n'est enregistré), sur un exemple fictif.
-pub async fn apercu(State(etat): State<App>, c: Connecte, Query(q): Query<HashMap<String, String>>) -> Response {
-    if c.role() != Role::Admin {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    let d = match etat.db(Some(c.role()), |db| Donnees::charge(db)) {
-        Ok(d) => d,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
-    };
-    let saisis = if q.contains_key("envoye") { valeurs_formulaire(&q) } else { HashMap::new() };
-    let mut e = d.entete();
-    e.trame = Trame::depuis(|k| saisis.get(k).cloned().or_else(|| d.params.get(k).cloned()));
-
-    // exemple fictif calculé avec les vrais tarifs
+/// Client et devis fictifs (calculés avec les vrais tarifs) pour les aperçus.
+pub fn exemple(d: &Donnees) -> (Client, Devis) {
     let today = d.today;
     let client = Client {
         id: 99,
@@ -222,6 +216,23 @@ pub async fn apercu(State(etat): State<App>, c: Connecte, Query(q): Query<HashMa
     x.jours = vec![today + chrono::Duration::days(30), today + chrono::Duration::days(31)];
     x.repetitions = vec![today + chrono::Duration::days(29)];
     x.lignes = vec![Ligne { id: 0, fr: "Piano".into(), de: "Klavier".into(), quantite: 1.0, prix_unitaire: 600.0 }];
+    (client, x)
+}
+
+pub async fn apercu(State(etat): State<App>, c: Connecte, Query(q): Query<HashMap<String, String>>) -> Response {
+    if c.role() != Role::Admin {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let d = match etat.db(Some(c.role()), |db| Donnees::charge(db)) {
+        Ok(d) => d,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    let saisis = if q.contains_key("envoye") { valeurs_formulaire(&q) } else { HashMap::new() };
+    let mut e = d.entete();
+    e.trame = Trame::depuis(|k| saisis.get(k).cloned().or_else(|| d.params.get(k).cloned()));
+
+    let (client, x) = exemple(&d);
+    let today = d.today;
     let calc = d.calc(&x);
     let tmp = std::env::temp_dir().join(format!("apercu-{}-{}.pdf", std::process::id(), c.user.id));
     let r = if q.get("doc").map(|s| s.as_str()) == Some("devis") {

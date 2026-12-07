@@ -2,6 +2,7 @@
 //! Le serveur écoute sur GESTION_LOCATION_ADRESSE (par défaut 0.0.0.0:9080).
 
 mod comptes;
+mod convention;
 mod db;
 mod demo;
 mod documents;

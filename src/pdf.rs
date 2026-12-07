@@ -36,6 +36,8 @@ pub struct Trame {
     pub fond_titres: (f32, f32, f32),
     pub bandeau: bool,
     pub logo_droite: bool,
+    /// Second logo en haut, à côté du premier (sinon en pied de page).
+    pub logo2_haut: bool,
     pub logo_hauteur: f32,
     pub nom_etab: bool,
     pub echelle: f32,
@@ -52,11 +54,12 @@ pub struct Trame {
 }
 
 /// Réglages de la trame : (clé, valeur par défaut). Les clés sont enregistrées dans les paramètres.
-pub const TRAME_CLES: [(&str, &str); 17] = [
+pub const TRAME_CLES: [(&str, &str); 18] = [
     ("trame_couleur", "#8c1f29"),
     ("trame_fond_titres", "#ede8e6"),
     ("trame_bandeau", "1"),
     ("trame_logo_droite", "0"),
+    ("trame_logo2_haut", "0"),
     ("trame_logo_hauteur", "16"),
     ("trame_nom_etab", "1"),
     ("trame_echelle", "100"),
@@ -99,6 +102,7 @@ impl Trame {
             fond_titres: couleur(&val("trame_fond_titres")).unwrap_or((0.93, 0.91, 0.90)),
             bandeau: oui("trame_bandeau"),
             logo_droite: oui("trame_logo_droite"),
+            logo2_haut: oui("trame_logo2_haut"),
             logo_hauteur: nombre("trame_logo_hauteur", 8.0, 30.0, 16.0),
             nom_etab: oui("trame_nom_etab"),
             echelle: nombre("trame_echelle", 85.0, 115.0, 100.0) / 100.0,
@@ -141,8 +145,7 @@ impl P {
         self.layer.use_text(s, size * self.echelle, Mm(x), Mm(H - y), if bold { &self.bold } else { &self.font });
     }
     fn width(&self, size: f32, bold: bool, s: &str) -> f32 {
-        // largeur moyenne DejaVu Sans ≈ 0,58 em (0,66 en gras) ; 1 pt = 0,3528 mm
-        s.chars().count() as f32 * size * self.echelle * if bold { 0.66 } else { 0.58 } * 0.3528
+        largeur(size * self.echelle, bold, s)
     }
     fn text_right(&self, xr: f32, y: f32, size: f32, bold: bool, s: &str) {
         self.text(xr - self.width(size, bold, s), y, size, bold, s);
@@ -165,8 +168,7 @@ impl P {
     }
     /// Texte avec retour à la ligne ; renvoie la nouvelle position y.
     fn para(&self, x: f32, mut y: f32, width_mm: f32, size: f32, bold: bool, s: &str) -> f32 {
-        let max_chars = (width_mm / (size * self.echelle * 0.56 * 0.3528)).max(10.0) as usize;
-        for line in wrap(s, max_chars) {
+        for line in wrap(s, width_mm, size * self.echelle, bold) {
             self.text(x, y, size, bold, &line);
             y += size * self.echelle * 0.3528 * 1.35;
         }
@@ -174,17 +176,36 @@ impl P {
     }
 }
 
-fn wrap(s: &str, max: usize) -> Vec<String> {
+/// Largeur exacte d'un texte en mm (métriques de la police DejaVu embarquée).
+pub fn largeur(size_pt: f32, bold: bool, s: &str) -> f32 {
+    use std::sync::OnceLock;
+    static NORMALE: OnceLock<Option<ttf_parser::Face<'static>>> = OnceLock::new();
+    static GRASSE: OnceLock<Option<ttf_parser::Face<'static>>> = OnceLock::new();
+    let face = if bold { GRASSE.get_or_init(|| ttf_parser::Face::parse(FONT_BOLD, 0).ok()) } else { NORMALE.get_or_init(|| ttf_parser::Face::parse(FONT, 0).ok()) };
+    match face {
+        Some(f) => {
+            let em = f.units_per_em() as f32;
+            let unites: f32 = s
+                .chars()
+                .map(|ch| f.glyph_index(ch).and_then(|g| f.glyph_hor_advance(g)).map(|a| a as f32).unwrap_or(em * 0.6))
+                .sum();
+            unites / em * size_pt * 0.3528
+        }
+        None => s.chars().count() as f32 * size_pt * if bold { 0.66 } else { 0.58 } * 0.3528,
+    }
+}
+
+/// Découpe un texte en lignes qui tiennent dans `largeur_mm`.
+fn wrap(s: &str, largeur_mm: f32, size_pt: f32, bold: bool) -> Vec<String> {
     let mut lines = vec![];
     let mut cur = String::new();
     for w in s.split(' ').filter(|w| !w.is_empty()) {
-        if cur.chars().count() + w.chars().count() + 1 > max && !cur.is_empty() {
-            lines.push(std::mem::take(&mut cur));
+        let essai = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
+        if !cur.is_empty() && largeur(size_pt, bold, &essai) > largeur_mm {
+            lines.push(std::mem::replace(&mut cur, w.to_string()));
+        } else {
+            cur = essai;
         }
-        if !cur.is_empty() {
-            cur.push(' ');
-        }
-        cur.push_str(w);
     }
     if !cur.is_empty() {
         lines.push(cur);
@@ -248,41 +269,40 @@ fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) {
     if t.bandeau {
         p.rect(0.0, 0.0, 210.0, 8.0, rgb(t.couleur));
     }
-    // logo de l'établissement (Paramètres) à gauche ou à droite, sinon un repère graphique neutre
-    let nom = e.etablissement.to_uppercase();
+    let titre_complet = format!("{titre} N° {numero}");
     let droite = t.logo_droite;
-    let (x_logo, x_texte) = if droite { (192.0, 18.0) } else { (18.0, 192.0) };
-    match e.logo.as_deref().and_then(|l| place_logo(p, l, x_logo, 11.0, t.logo_hauteur * 2.8, t.logo_hauteur, droite)) {
-        // avec logo : le nom passe sous le logo, sans toucher le numéro du document de l'autre côté
-        Some((_, lh)) => {
-            if t.nom_etab {
-                let taille = (85.0 / (nom.chars().count().max(1) as f32 * 0.78 * 0.3528)).clamp(7.0, 11.0);
-                if droite {
-                    let largeur = nom.chars().count() as f32 * taille * p.echelle * 0.78 * 0.3528;
-                    p.text(192.0 - largeur, 11.0 + lh + 4.5, taille, true, &nom);
-                } else {
-                    p.text(18.0, 11.0 + lh + 4.5, taille, true, &nom);
-                }
-            }
-        }
-        None => {
-            let x0 = if droite { 182.0 } else { 18.0 };
-            p.rect(x0, 16.0, 10.0, 10.0, rgb(t.couleur));
-            p.rect(x0 + 3.0, 19.0, 4.0, 4.0, c(1.0, 1.0, 1.0));
-            if t.nom_etab {
-                // majuscules grasses (≈ 0,78 em) : le nom ne doit pas toucher le titre du document
-                let taille = (68.0 / (nom.chars().count().max(1) as f32 * 0.78 * 0.3528 * p.echelle)).clamp(7.0, 16.0);
-                if droite {
-                    // majuscules grasses : plus larges que la moyenne, on garde de la marge avant le repère
-                    let largeur = nom.chars().count() as f32 * taille * p.echelle * 0.78 * 0.3528;
-                    p.text(178.0 - largeur, 23.5, taille, true, &nom);
-                } else {
-                    p.text(32.0, 23.5, taille, true, &nom);
-                }
-            }
+    // place libre pour les logos et le nom, du côté opposé au titre du document
+    let zone = (174.0 - p.width(12.0, true, &titre_complet).max(p.width(9.0, false, date_txt)) - 8.0).max(30.0);
+    let logos: Vec<&Path> = [e.logo.as_deref(), if t.logo2_haut { e.logo2.as_deref() } else { None }].into_iter().flatten().collect();
+    let max_w = if logos.len() > 1 { ((zone - 5.0) / 2.0).min(t.logo_hauteur * 2.8) } else { zone.min(t.logo_hauteur * 2.8) };
+    let mut x = if droite { 192.0 } else { 18.0 };
+    let mut h_logos: f32 = 0.0;
+    for l in logos {
+        if let Some((w, h)) = place_logo(p, l, x, 11.0, max_w, t.logo_hauteur, droite) {
+            h_logos = h_logos.max(h);
+            x = if droite { x - w - 5.0 } else { x + w + 5.0 };
         }
     }
-    let titre_complet = format!("{titre} N° {numero}");
+    let nom = e.etablissement.to_uppercase();
+    let un_pt = p.width(1.0, true, &nom).max(0.1);
+    if h_logos > 0.0 {
+        // avec logo(s) : le nom passe dessous
+        if t.nom_etab {
+            let taille = (zone / un_pt).clamp(6.0, 11.0);
+            let y = 11.0 + h_logos + 4.5;
+            if droite { p.text_right(192.0, y, taille, true, &nom) } else { p.text(18.0, y, taille, true, &nom) }
+        }
+    } else {
+        // sans logo : un repère graphique neutre
+        let x0 = if droite { 182.0 } else { 18.0 };
+        p.rect(x0, 16.0, 10.0, 10.0, rgb(t.couleur));
+        p.rect(x0 + 3.0, 19.0, 4.0, 4.0, c(1.0, 1.0, 1.0));
+        if t.nom_etab {
+            let taille = ((zone - 14.0) / un_pt).clamp(6.0, 16.0);
+            if droite { p.text_right(178.0, 23.5, taille, true, &nom) } else { p.text(32.0, 23.5, taille, true, &nom) }
+        }
+    }
+    let x_texte = if droite { 18.0 } else { 192.0 };
     p.color(c(0.35, 0.35, 0.35));
     if droite {
         p.text(x_texte, 18.0, 9.0, false, date_txt);
@@ -332,8 +352,8 @@ fn pied(p: &P, e: &Entete) {
         return;
     }
     p.hline(18.0, 192.0, 272.0, c(0.75, 0.75, 0.75));
-    // logo secondaire (tutelle, partenaire…) en bas à droite
-    if let Some(l) = e.logo2.as_deref() {
+    // logo secondaire (tutelle, partenaire…) en bas à droite, s'il n'est pas déjà en haut
+    if let Some(l) = e.logo2.as_deref().filter(|_| !e.trame.logo2_haut) {
         place_logo(p, l, 192.0, 274.0, 40.0, 14.0, true);
     }
     let mut y = 277.0;
@@ -620,6 +640,219 @@ pub fn facture_pdf(
     }
     pied(&p, e);
     save(doc, out)
+}
+
+// ================================================================== convention (texte Markdown)
+
+use crate::convention::{Bloc, Morceau};
+
+/// Bas de la zone de texte (au-dessus du pied de page).
+fn bas_de_page(e: &Entete) -> f32 {
+    if e.trame.pied { 266.0 } else { 282.0 }
+}
+
+struct Pages<'a> {
+    doc: PdfDocumentReference,
+    p: P,
+    e: &'a Entete,
+    y: f32,
+    n: usize,
+}
+
+impl Pages<'_> {
+    fn numero_page(&self) {
+        self.p.color(c(0.5, 0.5, 0.5));
+        self.p.text_right(192.0, 291.0, 7.5, false, &format!("{}", self.n));
+        self.p.color(c(0.0, 0.0, 0.0));
+    }
+    fn nouvelle(&mut self) {
+        pied(&self.p, self.e);
+        self.numero_page();
+        let (pg, ly) = self.doc.add_page(Mm(210.0), Mm(H), "Calque 1");
+        self.p.layer = self.doc.get_page(pg).get_layer(ly);
+        self.n += 1;
+        if self.e.trame.bandeau {
+            self.p.rect(0.0, 0.0, 210.0, 3.0, rgb(self.e.trame.couleur));
+        }
+        self.y = 18.0;
+    }
+    /// Passe à la page suivante si `h` mm ne tiennent plus.
+    fn place(&mut self, h: f32) {
+        if self.y + h > bas_de_page(self.e) {
+            self.nouvelle();
+        }
+    }
+}
+
+/// Mots d'un texte enrichi, rangés en lignes : (texte, gras, décalage x en mm).
+fn lignes_riches(p: &P, morceaux: &[Morceau], largeur_mm: f32, size: f32, gras_force: bool) -> Vec<Vec<(String, bool, f32)>> {
+    // jetons : (mot, gras, espace avant)
+    let mut jetons: Vec<(String, bool, bool)> = vec![];
+    let mut espace = false;
+    for m in morceaux {
+        let gras = m.gras || gras_force;
+        let mut mot = String::new();
+        for ch in m.texte.chars() {
+            if ch.is_whitespace() {
+                if !mot.is_empty() {
+                    jetons.push((std::mem::take(&mut mot), gras, espace));
+                }
+                espace = true;
+            } else {
+                mot.push(ch);
+            }
+        }
+        if !mot.is_empty() {
+            jetons.push((mot, gras, espace));
+            espace = false;
+        }
+    }
+    let blanc = p.width(size, false, " ");
+    let mut lignes: Vec<Vec<(String, bool, f32)>> = vec![];
+    let mut cur: Vec<(String, bool, f32)> = vec![];
+    let mut x = 0.0;
+    for (mot, gras, esp) in jetons {
+        let w = p.width(size, gras, &mot);
+        let avant = if esp && !cur.is_empty() { blanc } else { 0.0 };
+        if !cur.is_empty() && x + avant + w > largeur_mm {
+            lignes.push(std::mem::take(&mut cur));
+            x = 0.0;
+            cur.push((mot, gras, 0.0));
+            x += w;
+        } else {
+            x += avant;
+            cur.push((mot, gras, x));
+            x += w;
+        }
+    }
+    if !cur.is_empty() {
+        lignes.push(cur);
+    }
+    lignes
+}
+
+fn hauteur_ligne(p: &P, size: f32) -> f32 {
+    size * p.echelle * 0.3528 * 1.4
+}
+
+/// Écrit un texte enrichi sur une ou plusieurs lignes (et pages) ; renvoie la hauteur utilisée sur la dernière page.
+fn ecrit_riche(pg: &mut Pages, x: f32, largeur: f32, size: f32, morceaux: &[Morceau], gras: bool) {
+    let h = hauteur_ligne(&pg.p, size);
+    for ligne in lignes_riches(&pg.p, morceaux, largeur, size, gras) {
+        pg.place(h);
+        for (mot, b, dx) in &ligne {
+            pg.p.text(x + dx, pg.y + h * 0.72, size, *b, mot);
+        }
+        pg.y += h;
+    }
+}
+
+/// Convention mise en page avec la trame : en-tête, blocs adresse (option), texte Markdown, pied de page.
+#[allow(clippy::too_many_arguments)]
+pub fn convention_pdf(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::NaiveDate, client: &Client, blocs: &[Bloc], adresses: bool) -> Result<(), String> {
+    let t = &e.trame;
+    let (doc, p) = new_doc(&format!("{titre} {numero}"), t)?;
+    bandeau(&p, e, titre, numero, &format!("{}, le {}", e.ville, pricing::date_fr(jour)));
+    let y = if adresses { blocs_adresses(&p, e, client, 44.0) + 6.0 } else { 46.0 };
+    let mut pg = Pages { doc, p, e, y, n: 1 };
+    let (x0, largeur) = (18.0, 174.0);
+    let mut precedent_titre = false;
+    let mut precedent_puce = false;
+    for b in blocs {
+        if precedent_puce && !matches!(b, Bloc::Puce(..)) {
+            pg.y += 2.0;
+        }
+        precedent_puce = matches!(b, Bloc::Puce(..));
+        match b {
+            Bloc::Titre(n, m) => {
+                let size = match n { 1 => 14.0, 2 => 11.5, _ => 10.5 };
+                // un titre ne reste pas seul en bas de page
+                pg.place(hauteur_ligne(&pg.p, size) * 2.0 + 12.0);
+                if !precedent_titre { pg.y += if *n == 1 { 3.0 } else { 2.5 }; }
+                if *n != 2 { pg.p.color(rgb(t.couleur)); }
+                ecrit_riche(&mut pg, x0, largeur, size, m, true);
+                pg.p.color(c(0.0, 0.0, 0.0));
+                pg.y += 1.5;
+                precedent_titre = true;
+                continue;
+            }
+            Bloc::Para(m) => {
+                ecrit_riche(&mut pg, x0, largeur, 9.5, m, false);
+                pg.y += 2.2;
+            }
+            Bloc::Puce(marque, m) => {
+                let h = hauteur_ligne(&pg.p, 9.5);
+                pg.place(h);
+                pg.p.text(x0 + 1.0, pg.y + h * 0.72, 9.5, false, marque);
+                ecrit_riche(&mut pg, x0 + 7.0, largeur - 7.0, 9.5, m, false);
+                pg.y += 1.0;
+            }
+            Bloc::Citation(m) => {
+                let debut = pg.y;
+                pg.p.color(c(0.35, 0.35, 0.35));
+                ecrit_riche(&mut pg, x0 + 6.0, largeur - 6.0, 9.5, m, false);
+                pg.p.color(c(0.0, 0.0, 0.0));
+                if pg.y > debut {
+                    pg.p.rect(x0 + 1.0, debut + 0.8, 1.0, pg.y - debut - 0.8, rgb(t.couleur));
+                }
+                pg.y += 2.2;
+            }
+            Bloc::Tableau { lignes, entete } => {
+                let n = lignes.iter().map(|l| l.len()).max().unwrap_or(1).max(1);
+                let col = largeur / n as f32;
+                let size = 9.0;
+                let h = hauteur_ligne(&pg.p, size);
+                pg.y += 1.0;
+                // un tableau qui tient sur une page n'est pas coupé (ex. signatures)
+                let total: f32 = lignes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, rang)| {
+                        let gras = *entete && i == 0;
+                        let nb = rang.iter().map(|m| lignes_riches(&pg.p, m, col - 4.0, size, gras).len()).max().unwrap_or(0).max(1);
+                        nb as f32 * h + 2.4
+                    })
+                    .sum();
+                if total <= bas_de_page(e) - 18.0 {
+                    pg.place(total);
+                }
+                for (i, rang) in lignes.iter().enumerate() {
+                    let gras = *entete && i == 0;
+                    let cellules: Vec<Vec<Vec<(String, bool, f32)>>> = (0..n)
+                        .map(|k| rang.get(k).map(|m| lignes_riches(&pg.p, m, col - 4.0, size, gras)).unwrap_or_default())
+                        .collect();
+                    let nb = cellules.iter().map(|c| c.len()).max().unwrap_or(0).max(1);
+                    let haut = nb as f32 * h + 2.4;
+                    pg.place(haut);
+                    if gras {
+                        pg.p.rect(x0, pg.y, largeur, haut, rgb(t.fond_titres));
+                    }
+                    for (k, cel) in cellules.iter().enumerate() {
+                        for (j, ligne) in cel.iter().enumerate() {
+                            for (mot, b, dx) in ligne {
+                                pg.p.text(x0 + k as f32 * col + 2.0 + dx, pg.y + 1.2 + j as f32 * h + h * 0.72, size, *b, mot);
+                            }
+                        }
+                    }
+                    pg.y += haut;
+                    pg.p.hline(x0, x0 + largeur, pg.y, c(0.85, 0.83, 0.82));
+                }
+                pg.y += 3.0;
+            }
+            Bloc::Ligne => {
+                pg.place(6.0);
+                pg.p.hline(x0, x0 + largeur, pg.y + 2.0, c(0.75, 0.75, 0.75));
+                pg.y += 5.0;
+            }
+            Bloc::SautPage => pg.nouvelle(),
+        }
+        precedent_titre = false;
+    }
+    pied(&pg.p, e);
+    if pg.n > 1 {
+        pg.numero_page();
+    }
+    save(pg.doc, out)
 }
 
 #[cfg(test)]

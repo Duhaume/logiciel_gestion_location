@@ -80,6 +80,8 @@ pub fn valeurs_contrat(d: &Donnees, x: &Devis) -> BTreeMap<String, String> {
     }
     put("Tapis", if x.tapis { "Tapis de danse".into() } else { String::new() });
     put("Date_Devis", pricing::date_fr(x.date_devis));
+    put("Etablissement", d.etablissement());
+    put("Ville_Etablissement", d.p("ville"));
     // Noms des colonnes de Suivi_Devis, tels que Word les nomme dans les modèles de publipostage
     // (Convention Type à modifier, Facture Accompte, Modèle factures).
     let conv = x.date_signature.unwrap_or(today);
@@ -225,6 +227,10 @@ pub fn fichiers_facture(d: &Donnees, f: &Facture) -> Result<(Option<PathBuf>, Pa
 
 /// PDF à jour d'un document : s'il a été modifié dans Word depuis (fichier renvoyé), le PDF est refait.
 pub fn pdf_a_jour(docx_path: Option<&str>, pdf_path: Option<&str>) -> Result<Option<PathBuf>, String> {
+    // convention intégrée : le fichier est déjà le PDF
+    if let Some(p) = docx_path.map(PathBuf::from).filter(|p| p.extension().map(|e| e.eq_ignore_ascii_case("pdf")).unwrap_or(false)) {
+        return Ok(p.exists().then_some(p));
+    }
     let pdf = pdf_path.map(PathBuf::from).filter(|p| p.exists());
     let Some(w) = docx_path.map(PathBuf::from).filter(|p| p.exists()) else { return Ok(pdf) };
     let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
@@ -246,7 +252,25 @@ pub struct PrepaContrat {
     pub erreur_modele: Option<String>,
 }
 
+/// Vrai si les conventions sont faites avec le texte intégré (Markdown) plutôt qu'avec le modèle Word.
+pub fn convention_integree(d: &Donnees) -> bool {
+    d.p("convention_integree") == "1"
+}
+
+pub fn titre_convention(d: &Donnees) -> String {
+    let t = d.p("convention_titre");
+    if t.trim().is_empty() { "Convention / Vereinbarung".into() } else { t.trim().to_string() }
+}
+
 pub fn prepare_contrat(d: &Donnees, x: &Devis) -> PrepaContrat {
+    if convention_integree(d) {
+        let champs = crate::convention::reperes(&crate::convention::modele(&d.params));
+        let mut valeurs = valeurs_contrat(d, x);
+        for c in &champs {
+            valeurs.entry(c.clone()).or_default();
+        }
+        return PrepaContrat { modele: "Convention intégrée (texte)".into(), champs_modele: champs, valeurs, erreur_modele: None };
+    }
     let modele = d.p("modele_contrat");
     let (champs, erreur_modele) = match modele_docx(d, "modele_contrat").and_then(|p| docx::champs_du_modele(&p)) {
         Ok(c) => (c, None),
@@ -272,6 +296,9 @@ pub struct ContratCree {
 
 /// Crée la convention Word (et le PDF si demandé) depuis le modèle. L'enregistrement en base se fait à part.
 pub fn genere_contrat(d: &Donnees, x: &Devis, valeurs: &BTreeMap<String, String>, pdf: bool) -> Result<ContratCree, String> {
+    if convention_integree(d) {
+        return convention_integree_pdf(d, x, valeurs);
+    }
     let modele = d.p("modele_contrat");
     if modele.trim().is_empty() {
         return Err("Choisissez d'abord le modèle Word de la convention.".into());
@@ -293,6 +320,29 @@ pub fn genere_contrat(d: &Donnees, x: &Devis, valeurs: &BTreeMap<String, String>
         (None, None)
     };
     Ok(ContratCree { word: out, pdf, message, erreur_pdf })
+}
+
+/// Convention intégrée : texte Markdown rempli puis mis en page avec la trame, directement en PDF.
+pub fn convention_integree_pdf(d: &Donnees, x: &Devis, valeurs: &BTreeMap<String, String>) -> Result<ContratCree, String> {
+    let client = d.client(x.client_id).ok_or("client introuvable")?;
+    let texte = crate::convention::remplit(&crate::convention::modele(&d.params), valeurs);
+    let manquants = crate::convention::reperes(&texte);
+    let out = dossier_annee(d, "Contrats", x.premier_jour().unwrap_or(d.today)).join(format!("Convention {} - {}.pdf", x.numero, safe_name(&client.nom)));
+    crate::pdf::convention_pdf(
+        &out,
+        &d.entete(),
+        &titre_convention(d),
+        &x.numero,
+        d.today,
+        client,
+        &crate::convention::analyse(&texte),
+        d.p("convention_adresses") == "1",
+    )?;
+    let mut message = "Convention créée en PDF".to_string();
+    if !manquants.is_empty() {
+        message.push_str(&format!(" — repères inconnus : {}", manquants.join(", ")));
+    }
+    Ok(ContratCree { word: out.clone(), pdf: Some(out), message, erreur_pdf: None })
 }
 
 /// Vrai si l'octet de tête est celui d'un fichier Word .docx (archive zip).
