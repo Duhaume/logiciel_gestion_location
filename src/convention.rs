@@ -185,6 +185,21 @@ pub fn reperes(md: &str) -> Vec<String> {
     v
 }
 
+/// Thèmes des champs, dans l'ordre d'affichage.
+pub const THEMES: [&str; 6] = ["Client", "Location", "Dates", "Montants", "Devis et établissement", "Autres"];
+
+/// Thème d'un champ (pour la liste des champs disponibles).
+pub fn theme(champ: &str) -> &'static str {
+    match champ {
+        "Asso" | "Associationent" | "Client_" | "Contact" | "Adresse" | "Adresse_" | "Adresse_Complete" | "Code_Postal" | "Ville" | "Ville_" | "Pays" | "Email" | "Telephone" => "Client",
+        "Lieu" | "Platz" | "Soiree" | "Soiree_DE" | "Formule" | "Formule_DE" | "Motif" | "Motif_Allemand" | "Motif1" | "Tapis" | "Tapis_De_Danse_" | "Technique_" => "Location",
+        "Prix" | "Acompte" | "Reste_a_payer" | "Reste_à_payer" => "Montants",
+        "Nb_Devis" | "Devis_N" | "Etablissement" | "Ville_Etablissement" | "Numero_Facture" => "Devis et établissement",
+        c if c.starts_with("Date") || c.starts_with("Convention_") || c.starts_with("Repetition") || c.starts_with("Répétition") || c == "Today" || c == "J1__1Mois" || c == "Exercice" => "Dates",
+        _ => "Autres",
+    }
+}
+
 /// Modèle proposé au départ (à remplacer par votre propre texte).
 pub const MODELE_DEFAUT: &str = r#"# Convention de mise à disposition
 ## Überlassungsvereinbarung

@@ -31,8 +31,9 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
         Err(e) => return super::erreur(&etat, &c, "contrats", &e),
     };
     let md = convention::modele(&d.params);
-    let (_, x) = super::mise_en_page::exemple(&d);
-    let champs: Vec<String> = documents::valeurs_contrat(&d, &x).into_keys().collect();
+    let (client, x) = super::mise_en_page::exemple(&d);
+    let valeurs = valeurs_exemple(&d, &x, &client);
+    let nb_champs = valeurs.len();
     let mut devis: Vec<_> = d.devis.iter().collect();
     devis.sort_by_key(|x| std::cmp::Reverse(x.premier_jour().unwrap_or(x.date_devis)));
     devis.truncate(60);
@@ -86,8 +87,23 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                     h3 { "Mémo" }
                     pre.memo { "# Grand titre\n## Sous-titre\n### Article\nParagraphe avec **gras**.\n- puce        1. liste numérotée\n> encadré\n| Col 1 | Col 2 |\n|---|---|\n| a | b |\n---   (ligne)\n\\newpage   (saut de page)" }
                     p.gris { "Champs : écrire " code { "{Asso}" } ", " code { "{{Asso}}" } " ou " code { "«Asso»" } "." }
-                    details { summary { "Champs disponibles (" (champs.len()) ")" }
-                        p.mono.petit { (champs.join(" · ")) } }
+                    details.champs { summary { "Champs disponibles (" (nb_champs) ") — cliquer pour insérer dans le texte" }
+                        @for th in convention::THEMES {
+                            @let liste: Vec<_> = valeurs.iter().filter(|(k, _)| convention::theme(k) == th).collect();
+                            @if !liste.is_empty() {
+                                h4 { (th) }
+                                table.champs {
+                                    @for (k, v) in liste {
+                                        tr {
+                                            td { button.champ type="button" data-champ={ "{" (k) "}" } title="Insérer dans le texte" { "{" (k) "}" } }
+                                            td.gris { (v) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        p.aide { "Valeurs de l'exemple fictif." }
+                    }
                 }
             }
             script { (PreEscaped(r#"
@@ -98,11 +114,44 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
   f.addEventListener('input', () => { clearTimeout(t); t = setTimeout(go, 900); });
   f.addEventListener('change', () => { clearTimeout(t); t = setTimeout(go, 200); });
   go();
+  // clic sur un champ : insertion à la place du curseur dans le texte
+  const md = document.getElementById('md');
+  document.querySelectorAll('button.champ').forEach(b => b.addEventListener('click', () => {
+    const t = b.dataset.champ, a = md.selectionStart ?? md.value.length, z = md.selectionEnd ?? a;
+    md.setRangeText(t, a, z, 'end');
+    md.focus();
+    md.dispatchEvent(new Event('input', { bubbles: true }));
+  }));
 })();
 "#)) }
         },
     )
     .into_response()
+}
+
+/// Valeurs des champs ; pour le client fictif de l'exemple, ses coordonnées sont ajoutées.
+fn valeurs_exemple(d: &Donnees, x: &crate::db::Devis, client: &crate::db::Client) -> std::collections::BTreeMap<String, String> {
+    let mut valeurs = documents::valeurs_contrat(d, x);
+    if d.client(x.client_id).is_none() {
+        for (k, v) in [
+            ("Asso", &client.nom),
+            ("Associationent", &client.nom),
+            ("Client_", &client.nom),
+            ("Contact", &client.contact),
+            ("Adresse", &client.adresse),
+            ("Adresse_", &client.adresse),
+            ("Code_Postal", &client.code_postal),
+            ("Ville", &client.ville),
+            ("Ville_", &client.ville),
+            ("Pays", &client.pays),
+            ("Email", &client.email),
+            ("Telephone", &client.telephone),
+        ] {
+            valeurs.insert(k.into(), v.clone());
+        }
+        valeurs.insert("Adresse_Complete".into(), client.adresse_complete());
+    }
+    valeurs
 }
 
 fn enregistre_params(etat: &App, c: &Connecte, f: &HashMap<String, String>) -> Result<(), String> {
@@ -188,13 +237,7 @@ pub async fn apercu(State(etat): State<App>, c: Connecte, Form(f): Form<HashMap<
         Some(x) => (d.client(x.client_id).cloned().unwrap_or_default(), x),
         None => super::mise_en_page::exemple(&d),
     };
-    let mut valeurs = documents::valeurs_contrat(&d, &x);
-    if d.client(x.client_id).is_none() {
-        for (k, v) in [("Asso", &client.nom), ("Associationent", &client.nom), ("Contact", &client.contact), ("Ville", &client.ville), ("Email", &client.email)] {
-            valeurs.insert(k.into(), v.clone());
-        }
-        valeurs.insert("Adresse_Complete".into(), client.adresse_complete());
-    }
+    let valeurs = valeurs_exemple(&d, &x, &client);
     let md = f.get("convention_md").cloned().unwrap_or_default();
     let texte = convention::remplit(&md, &valeurs);
     let titre = f.get("convention_titre").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Convention / Vereinbarung".into());
