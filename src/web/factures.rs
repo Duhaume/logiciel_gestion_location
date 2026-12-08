@@ -56,7 +56,7 @@ pub async fn liste(State(etat): State<App>, c: Connecte, Query(q): Query<Filtre>
             }
             @if list.is_empty() { p.gris { "Aucune facture." } } @else {
             table {
-                thead { tr { th { "N° facture" } th { "Date" } th { "Type" } th { "Devis" } th { "Client" } th.num { "Montant" } th { "Échéance" } th { "Statut" } th { "Actions" } } }
+                thead { tr { th { "N° facture" } th title="Référence interne (n° de titre…), non imprimée sur la facture" { "TIT (interne)" } th { "Date" } th { "Type" } th { "Devis" } th { "Client" } th.num { "Montant" } th { "Échéance" } th { "Statut" } th { "Actions" } } }
                 tbody {
                     @for f in &list {
                         @let x = d.devis_by_id(f.devis_id);
@@ -64,6 +64,13 @@ pub async fn liste(State(etat): State<App>, c: Connecte, Query(q): Query<Filtre>
                         @let retard = f.statut == "emise" && f.echeance < d.today;
                         tr {
                             td.mono { (f.numero) }
+                            td {
+                                @if ecrire {
+                                    form.titre method="post" action={ "/factures/" (f.id) "/titre" } {
+                                        input name="titre" value=(f.titre) placeholder="TIT …" size="10" onchange="this.form.submit()" title="Référence interne, non imprimée — Entrée pour enregistrer";
+                                    }
+                                } @else { span.mono { (f.titre) } }
+                            }
                             td { (pricing::date_fr(f.date_facture)) }
                             td { (genre_facture(&f.genre)) }
                             td { @if let Some(x) = x { a.mono href={ "/devis/" (x.id) } { (x.numero) } } }
@@ -88,7 +95,7 @@ pub async fn liste(State(etat): State<App>, c: Connecte, Query(q): Query<Filtre>
                                     @if f.statut == "emise" { (statut_bouton(f.id, "payee", "✔ Payée", "petit", None)) }
                                     @if f.statut == "payee" { (statut_bouton(f.id, "emise", "Non payée", "petit", None)) }
                                     @if f.statut != "annulee" {
-                                        (statut_bouton(f.id, "annulee", "Annuler", "petit danger", Some(&format!("Annuler la facture {} ? (le numéro reste réservé)", f.numero))))
+                                        (statut_bouton(f.id, "annulee", "Annuler", "petit danger", Some(&format!("Annuler la facture {} ({}) ?", f.numero, genre_facture(&f.genre).to_lowercase()))))
                                     }
                                 }
                             } }
@@ -174,6 +181,23 @@ pub async fn cree(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, For
     Redirect::to(&format!("/devis/{id}{dl}")).into_response()
 }
 
+#[derive(Deserialize)]
+pub struct FormTitre {
+    #[serde(default)]
+    titre: String,
+}
+
+/// Référence interne (n° de titre TIT…) : simple indication, non imprimée sur la facture.
+pub async fn reference_tit(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, headers: axum::http::HeaderMap, Form(f): Form<FormTitre>) -> Response {
+    match etat.db(Some(c.role()), |db| db.set_facture_titre(id, &f.titre)) {
+        Ok(()) => etat.flash(&c.token, if f.titre.trim().is_empty() { "Référence TIT effacée.".to_string() } else { format!("Référence « {} » enregistrée.", f.titre.trim()) }, false),
+        Err(e) => etat.flash(&c.token, e, true),
+    }
+    // retour à la page d'où vient la saisie (liste des factures ou fiche du devis)
+    let retour = headers.get(axum::http::header::REFERER).and_then(|v| v.to_str().ok()).and_then(|r| r.find("/factures").or_else(|| r.find("/devis/")).map(|i| r[i..].to_string()));
+    Redirect::to(retour.as_deref().unwrap_or("/factures")).into_response()
+}
+
 fn trouve(d: &Donnees, id: i64) -> Option<Facture> {
     d.factures.iter().find(|f| f.id == id).cloned()
 }
@@ -244,7 +268,7 @@ pub async fn remplace_word(State(etat): State<App>, c: Connecte, Path(id): Path<
         let fa = trouve(&d, id).ok_or("Cette facture n'existe plus.")?;
         let x = d.devis_by_id(fa.devis_id).ok_or("devis introuvable")?;
         let cible = fa.docx.clone().map(std::path::PathBuf::from).unwrap_or_else(|| {
-            documents::dossier_location(&d, x).join(format!("Facture {}.docx", fa.numero))
+            documents::dossier_location(&d, x).join(format!("{}.docx", documents::nom_facture(&d, &fa)))
         });
         if let Some(p) = cible.parent() {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;

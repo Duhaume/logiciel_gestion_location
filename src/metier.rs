@@ -462,6 +462,8 @@ pub fn page_du_chemin(chemin: &str) -> Option<&'static str> {
         Some("bilan")
     } else if sous("/lots") {
         Some("lots")
+    } else if sous("/champs") {
+        Some("champs")
     } else {
         None
     }
@@ -471,7 +473,7 @@ pub fn page_permise(role: Role, page: &str) -> bool {
     match page {
         "parametres" | "comptes" | "mise-en-page" => role == Role::Admin,
         // comptes de consultation : ni contrats, ni mails, ni finances (recettes, charges, bilan)
-        "lots" | "contrats" | "mails" | "recettes" | "charges" | "bilan" => role != Role::Lecture,
+        "lots" | "contrats" | "mails" | "recettes" | "charges" | "bilan" | "champs" => role != Role::Lecture,
         _ => true,
     }
 }

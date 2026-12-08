@@ -251,6 +251,7 @@ pub async fn apercu(State(etat): State<App>, c: Connecte, Query(q): Query<HashMa
             notes: String::new(),
             docx: None,
             pdf: None,
+            titre: String::new(),
         };
         pdf::facture_pdf(&tmp, &e, &f, &x, &client, d.motif(x.motif_code), &calc, calc.acompte)
     };

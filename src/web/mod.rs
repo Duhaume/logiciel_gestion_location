@@ -4,6 +4,7 @@ mod clients;
 mod connexion;
 mod annees;
 mod calendrier;
+mod champs;
 mod contrats;
 mod convention;
 mod devis;
@@ -112,6 +113,7 @@ pub fn routes(etat: App) -> Router {
         .route("/devis/nouveau", get(devis::nouveau))
         .route("/devis/edition", post(devis::edition))
         .route("/devis/{id}", get(devis::fiche))
+        .route("/champs", get(champs::ecran))
         .route("/calendrier", get(calendrier::ecran))
         .route("/calendrier/lien", post(calendrier::nouveau_lien))
         .route("/calendrier/jours", post(calendrier::ajoute_jour))
@@ -125,6 +127,7 @@ pub fn routes(etat: App) -> Router {
         .route("/factures/{id}/pdf", get(factures::pdf))
         .route("/factures/{id}/word", get(factures::word).post(factures::remplace_word))
         .route("/factures/{id}/statut", post(factures::statut))
+        .route("/factures/{id}/titre", post(factures::reference_tit))
         .route("/documents/{id}", get(factures::document))
         .route("/modeles/{cle}", post(contrats::envoie_modele))
         .route("/contrats", get(contrats::ecran))
@@ -273,7 +276,7 @@ impl FromRequestParts<App> for Connecte {
 
 // ------------------------------------------------------------------ mise en page
 
-const PAGES: [(&str, &str, &str, bool); 15] = [
+const PAGES: [(&str, &str, &str, bool); 16] = [
     ("tableau", "Tableau de bord", "/", true),
     ("clients", "Dossier clients", "/clients", true),
     ("devis", "Devis", "/devis", true),
@@ -286,9 +289,10 @@ const PAGES: [(&str, &str, &str, bool); 15] = [
     ("charges", "Charges", "/charges", true),
     ("bilan", "Bilan & prévisionnel", "/bilan", true),
     ("tarifs", "Tarifs & motifs", "/tarifs", true),
-    ("parametres", "Paramètres", "/parametres", true),
+    ("champs", "Champs et variables", "/champs", true),
     ("mise-en-page", "Mise en page", "/mise-en-page", true),
     ("comptes", "Comptes utilisateurs", "/comptes", true),
+    ("parametres", "Paramètres", "/parametres", true),
 ];
 
 fn tete(titre: &str) -> Markup {
@@ -1385,7 +1389,7 @@ mod tests_mails {
         assert_eq!(rep.headers().get(header::CONTENT_TYPE).unwrap(), "message/rfc822");
         let eml = texte(rep).await;
         assert!(eml.starts_with("X-Unsent: 1\r\n") && eml.contains("Cc: autre@exemple.org"));
-        assert!(eml.contains(&format!("filename=\"Facture {}.pdf\"", f.numero)));
+        assert!(eml.contains(&format!("Facture {} {}.pdf", f.numero, f.genre)), "{eml}");
         assert_eq!(etat.db(None, |db| db.envois(Some(y)).unwrap()[0].mode.clone()), "eml");
 
         // multipart : pièces cochées + fichiers ajoutés depuis l'ordinateur
@@ -1402,11 +1406,18 @@ mod tests_mails {
         corps.extend(format!("--{bd}--\r\n").as_bytes());
         let req = Request::post(format!("/devis/{y}/mail")).header("cookie", &admin).header("content-type", format!("multipart/form-data; boundary={bd}")).body(Body::from(corps)).unwrap();
         let eml = texte(r.clone().oneshot(req).await.unwrap()).await;
-        assert!(eml.contains(&format!("filename=\"Facture {}.pdf\"", f.numero)), "{eml}");
+        assert!(eml.contains(&format!("Facture {} {}.pdf", f.numero, f.genre)), "{eml}");
         assert!(eml.contains("Plan de salle.pdf") && eml.contains("application/vnd.openxmlformats-officedocument.wordprocessingml.document"), "{eml}");
         assert!(!eml.contains("Users"));
         let j = etat.db(None, |db| db.envois(Some(y)).unwrap()[0].pieces.clone());
         assert!(j.contains("Plan de salle.pdf") && j.contains(".docx"), "{j}");
+
+        // page des champs : convention, factures, mails
+        let rep = r.clone().oneshot(Request::get(format!("/champs?devis={y}")).header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap();
+        let t = texte(rep).await;
+        assert!(t.contains("«Numero_Facture»") && t.contains("{Validite}") && t.contains("{Signature}") && t.contains("{Dates}"));
+        let rep = r.clone().oneshot(Request::get("/champs").header("cookie", &lecteur).body(Body::empty()).unwrap()).await.unwrap();
+        assert!(rep.status().is_redirection(), "pas pour la consultation");
 
         // ressources : fiche technique FR et DE, la version DE part avec un mail en allemand
         let envoi_fichier = |nom: &str, langue: &str, fichier: &str, contenu: &[u8]| {

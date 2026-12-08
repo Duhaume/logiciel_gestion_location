@@ -82,6 +82,7 @@ pub fn remplit(db: &mut Db) {
             notes: String::new(),
             docx: None,
             pdf: None,
+            titre: String::new(),
         });
     }
     for (k, (i, m, l)) in [("Produits ménagers", 85.5, "Ménage"), ("Ampoules scène", 120.0, "Matériel"), ("Entretien rideaux", 340.0, "Entretien")].iter().enumerate() {

@@ -102,7 +102,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                                 }
                             }
                         }
-                        p.aide { "Valeurs de l'exemple fictif." }
+                        p.aide { "Valeurs de l'exemple fictif. " a href="/champs" { "Tous les champs (factures, mails…)" } }
                     }
                 }
             }
@@ -130,7 +130,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
 }
 
 /// Valeurs des champs ; pour le client fictif de l'exemple, ses coordonnées sont ajoutées.
-fn valeurs_exemple(d: &Donnees, x: &crate::db::Devis, client: &crate::db::Client) -> std::collections::BTreeMap<String, String> {
+pub(super) fn valeurs_exemple(d: &Donnees, x: &crate::db::Devis, client: &crate::db::Client) -> std::collections::BTreeMap<String, String> {
     let mut valeurs = documents::valeurs_contrat(d, x);
     if d.client(x.client_id).is_none() {
         for (k, v) in [

@@ -95,7 +95,8 @@ CREATE TABLE IF NOT EXISTS devis_lignes (
 );
 CREATE TABLE IF NOT EXISTS factures (
     id            INTEGER PRIMARY KEY,
-    numero        TEXT NOT NULL UNIQUE,
+    -- numéro du devis : l'acompte et le solde d'une location portent le même numéro
+    numero        TEXT NOT NULL,
     devis_id      INTEGER NOT NULL REFERENCES devis(id),
     genre         TEXT NOT NULL CHECK (genre IN ('acompte','solde','totale')),
     date_facture  TEXT NOT NULL,
@@ -103,7 +104,11 @@ CREATE TABLE IF NOT EXISTS factures (
     montant       REAL NOT NULL,
     statut        TEXT NOT NULL DEFAULT 'emise' CHECK (statut IN ('emise','payee','annulee')),
     date_paiement TEXT,
-    notes         TEXT NOT NULL DEFAULT ''
+    notes         TEXT NOT NULL DEFAULT '',
+    docx          TEXT,
+    pdf           TEXT,
+    -- référence interne (n° de titre TIT…), non imprimée sur la facture
+    titre         TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS contrats (
     id            INTEGER PRIMARY KEY,
@@ -291,6 +296,8 @@ pub struct Facture {
     /// Version Word modifiable (.docx) et version PDF archivée.
     pub docx: Option<String>,
     pub pdf: Option<String>,
+    /// référence interne (n° de titre TIT…), non imprimée
+    pub titre: String,
 }
 
 #[derive(Clone, Debug)]
@@ -369,6 +376,44 @@ fn s2d_or(s: String) -> NaiveDate {
     s2d(&s).unwrap_or_else(|| NaiveDate::from_ymd_opt(2000, 1, 1).unwrap())
 }
 
+/// Anciennes bases : le numéro de facture était unique. Désormais le numéro est celui du devis
+/// (acompte et solde le partagent) : unicité sur (numéro, type) pour les factures non annulées.
+fn migre_factures(conn: &Connection) -> Res<()> {
+    let sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='factures'", [], |r| r.get(0)).map_err(e)?;
+    if sql.contains("NOT NULL UNIQUE") {
+        let _ = conn.execute("ALTER TABLE factures ADD COLUMN docx TEXT", []);
+        let _ = conn.execute("ALTER TABLE factures ADD COLUMN pdf TEXT", []);
+        let _ = conn.execute("ALTER TABLE factures ADD COLUMN titre TEXT NOT NULL DEFAULT ''", []);
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             BEGIN;
+             CREATE TABLE factures_nouv (
+                 id            INTEGER PRIMARY KEY,
+                 numero        TEXT NOT NULL,
+                 devis_id      INTEGER NOT NULL REFERENCES devis(id),
+                 genre         TEXT NOT NULL CHECK (genre IN ('acompte','solde','totale')),
+                 date_facture  TEXT NOT NULL,
+                 echeance      TEXT NOT NULL,
+                 montant       REAL NOT NULL,
+                 statut        TEXT NOT NULL DEFAULT 'emise' CHECK (statut IN ('emise','payee','annulee')),
+                 date_paiement TEXT,
+                 notes         TEXT NOT NULL DEFAULT '',
+                 docx          TEXT,
+                 pdf           TEXT,
+                 titre         TEXT NOT NULL DEFAULT ''
+             );
+             INSERT INTO factures_nouv SELECT id,numero,devis_id,genre,date_facture,echeance,montant,statut,date_paiement,notes,docx,pdf,titre FROM factures;
+             DROP TABLE factures;
+             ALTER TABLE factures_nouv RENAME TO factures;
+             COMMIT;
+             PRAGMA foreign_keys = ON;",
+        )
+        .map_err(e)?;
+    }
+    conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS factures_numero_genre ON factures(numero, genre) WHERE statut <> 'annulee';").map_err(e)?;
+    Ok(())
+}
+
 pub struct Db {
     pub conn: Connection,
     /// Rôle de la personne connectée ; `None` = aucun contrôle (démarrage, import interne, tests).
@@ -388,12 +433,14 @@ impl Db {
     }
     fn init(conn: Connection) -> Res<Db> {
         conn.execute_batch(SCHEMA).map_err(e)?;
+        migre_factures(&conn)?;
         // évolutions de la base : colonnes ajoutées aux bases déjà créées (l'erreur « colonne existante » est normale)
         for sql in [
             "ALTER TABLE contrats ADD COLUMN pdf TEXT",
             "ALTER TABLE factures ADD COLUMN docx TEXT",
             "ALTER TABLE factures ADD COLUMN pdf TEXT",
             "ALTER TABLE clients ADD COLUMN langue TEXT NOT NULL DEFAULT 'fr'",
+            "ALTER TABLE factures ADD COLUMN titre TEXT NOT NULL DEFAULT ''",
         ] {
             let _ = conn.execute(sql, []);
         }
@@ -910,8 +957,8 @@ impl Db {
         let mut st = self
             .conn
             .prepare(
-                "SELECT id,numero,devis_id,genre,date_facture,echeance,montant,statut,date_paiement,notes,docx,pdf
-                 FROM factures ORDER BY date_facture DESC, numero DESC",
+                "SELECT id,numero,devis_id,genre,date_facture,echeance,montant,statut,date_paiement,notes,docx,pdf,titre
+                 FROM factures ORDER BY date_facture DESC, numero DESC, id DESC",
             )
             .map_err(e)?;
         let rows = st
@@ -929,24 +976,31 @@ impl Db {
                     notes: r.get(9)?,
                     docx: r.get(10)?,
                     pdf: r.get(11)?,
+                    titre: r.get(12)?,
                 })
             })
             .map_err(e)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(e)
     }
-    /// Numéro de facture tiré du numéro du devis : acompte « -A », solde « -S », facture totale = numéro du devis.
-    /// Si ce numéro existe déjà (facture annulée puis refaite), on ajoute « -2 », « -3 »…
+    /// Numéro de facture = numéro du devis (acompte, solde et facture totale le partagent).
+    /// Seul cas particulier : une deuxième facture active du même type pour ce devis prend « -2 », « -3 »…
     pub fn numero_facture_devis(&self, devis: &str, genre: &str) -> String {
-        let base = match genre {
-            "acompte" => format!("{devis}-A"),
-            "solde" => format!("{devis}-S"),
-            _ => devis.to_string(),
+        let existe = |n: &str| {
+            self.conn
+                .query_row("SELECT COUNT(*) FROM factures WHERE numero=?1 AND genre=?2 AND statut<>'annulee'", params![n, genre], |r| r.get::<_, i64>(0))
+                .unwrap_or(0)
+                > 0
         };
-        let existe = |n: &str| self.conn.query_row("SELECT COUNT(*) FROM factures WHERE numero=?1", params![n], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0;
-        if !existe(&base) {
-            return base;
+        if !existe(devis) {
+            return devis.to_string();
         }
-        (2..).map(|i| format!("{base}-{i}")).find(|n| !existe(n)).unwrap_or(base)
+        (2..).map(|i| format!("{devis}-{i}")).find(|n| !existe(n)).unwrap_or_else(|| devis.to_string())
+    }
+    /// Référence interne (n° de titre TIT…) : indication, non imprimée.
+    pub fn set_facture_titre(&self, id: i64, titre: &str) -> Res<()> {
+        self.ecrire()?;
+        self.conn.execute("UPDATE factures SET titre=?1 WHERE id=?2", params![titre.trim(), id]).map_err(e)?;
+        Ok(())
     }
     pub fn insert_facture(&self, f: &Facture) -> Res<i64> {
         self.ecrire()?;
@@ -1210,7 +1264,7 @@ mod suppression_devis {
 
         // devis avec facture : refus sans confirmation, suppression avec
         let id3 = devis(&mut db, "SMJB-1-3-10");
-        db.insert_facture(&Facture { id: 0, numero: "2026000001".into(), devis_id: id3, genre: "acompte".into(), date_facture: today, echeance: today, montant: 10.0, statut: "payee".into(), date_paiement: Some(today), notes: String::new(), docx: None, pdf: None }).unwrap();
+        db.insert_facture(&Facture { id: 0, numero: "2026000001".into(), devis_id: id3, genre: "acompte".into(), date_facture: today, echeance: today, montant: 10.0, statut: "payee".into(), date_paiement: Some(today), notes: String::new(), docx: None, pdf: None, titre: String::new() }).unwrap();
         assert_eq!(db.liens_devis(id3), (1, 1, 0, 0));
         assert!(db.delete_devis(id3, false).is_err());
         db.delete_devis(id3, true).unwrap();
@@ -1220,12 +1274,40 @@ mod suppression_devis {
 }
 
 #[cfg(test)]
+mod tests_migration_factures {
+    #[test]
+    fn ancienne_base_numero_unique() {
+        let db = super::Db::memory().unwrap();
+        db.conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             DROP TABLE factures;
+             CREATE TABLE factures (id INTEGER PRIMARY KEY, numero TEXT NOT NULL UNIQUE, devis_id INTEGER NOT NULL REFERENCES devis(id),
+               genre TEXT NOT NULL, date_facture TEXT NOT NULL, echeance TEXT NOT NULL, montant REAL NOT NULL,
+               statut TEXT NOT NULL DEFAULT 'emise', date_paiement TEXT, notes TEXT NOT NULL DEFAULT '', docx TEXT, pdf TEXT);
+             INSERT INTO factures(numero,devis_id,genre,date_facture,echeance,montant) VALUES ('2026000012', 1, 'acompte', '2026-01-01', '2026-02-01', 100);
+             PRAGMA foreign_keys = ON;",
+        ).unwrap();
+        super::migre_factures(&db.conn).unwrap();
+        let sql: String = db.conn.query_row("SELECT sql FROM sqlite_master WHERE name='factures'", [], |r| r.get(0)).unwrap();
+        assert!(!sql.contains("UNIQUE") && sql.contains("titre"));
+        let n: i64 = db.conn.query_row("SELECT COUNT(*) FROM factures WHERE numero='2026000012' AND titre=''", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        // même numéro : acompte et solde possibles, deux acomptes actifs non
+        db.conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+        let ins = |g: &str| db.conn.execute("INSERT INTO factures(numero,devis_id,genre,date_facture,echeance,montant) VALUES ('X', 1, ?1, '2026-01-01', '2026-02-01', 1)", [g]);
+        assert!(ins("acompte").is_ok() && ins("solde").is_ok() && ins("acompte").is_err());
+        // la migration ne se refait pas
+        super::migre_factures(&db.conn).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod tests_numero_facture {
     #[test]
     fn numero_tire_du_devis() {
         let db = super::Db::memory().unwrap();
-        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "acompte"), "SMJB-1-46356-12-A");
-        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "solde"), "SMJB-1-46356-12-S");
+        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "acompte"), "SMJB-1-46356-12");
+        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "solde"), "SMJB-1-46356-12");
         assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "totale"), "SMJB-1-46356-12");
     }
 }

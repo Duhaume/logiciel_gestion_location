@@ -304,3 +304,6 @@ div.calendrier .num span:last-child { margin-left: auto; }
 #ressources td.actions-ligne { display: flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: nowrap; }
 #ressources td.actions-ligne form { display: inline-flex; margin: 0; }
 #ressources td.actions-ligne input[type=file] { max-width: 15em; font-size: 12px; padding: 3px; }
+form.titre { margin: 0; }
+form.titre input { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 12px; padding: 2px 5px; width: 9em; }
+input.tit { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 12px; padding: 2px 5px; width: 8em; }

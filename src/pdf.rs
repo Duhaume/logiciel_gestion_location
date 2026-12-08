@@ -909,7 +909,7 @@ mod tests {
         };
         let m = motifs.iter().find(|m| m.code == 104);
         devis_pdf(&dir.join("devis-test.pdf"), &e, &d, &client, m, &c, &r).unwrap();
-        let f = Facture { id: 1, numero: "2026000001".into(), devis_id: 1, genre: "solde".into(), date_facture: today, echeance: today + chrono::Duration::days(30), montant: c.total - c.acompte, statut: "emise".into(), date_paiement: None, notes: String::new(), docx: None, pdf: None };
+        let f = Facture { id: 1, numero: "2026000001".into(), devis_id: 1, genre: "solde".into(), date_facture: today, echeance: today + chrono::Duration::days(30), montant: c.total - c.acompte, statut: "emise".into(), date_paiement: None, notes: String::new(), docx: None, pdf: None, titre: String::new() };
         facture_pdf(&dir.join("facture-test.pdf"), &e, &f, &d, &client, m, &c, c.acompte).unwrap();
     }
 }

@@ -486,7 +486,7 @@ pub fn prepare_pieces(d: &Donnees, x: &Devis, choix: &[String]) -> Res<Vec<Piece
                     Ok(Some(p)) => p,
                     _ => documents::fichiers_facture(d, f)?.1,
                 };
-                v.push(Piece { nom: format!("Facture {}.pdf", f.numero), octets: lit(&p)?, mime: "application/pdf" });
+                v.push(Piece { nom: format!("{}.pdf", documents::nom_facture(d, f)), octets: lit(&p)?, mime: "application/pdf" });
             }
             _ => return Err(format!("Pièce inconnue : {c}")),
         }

@@ -511,6 +511,12 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                                         tr {
                                             td.mono { (f.numero) }
                                             td { (crate::metier::genre_facture(&f.genre)) }
+                                            td {
+                                                @if c.peut_ecrire() {
+                                                    input.tit form={ "tit-" (f.id) } name="titre" value=(f.titre) placeholder="TIT …" size="9"
+                                                        onchange="this.form.submit()" title="Référence interne (n° de titre), non imprimée sur la facture";
+                                                } @else { span.mono { (f.titre) } }
+                                            }
                                             td.num { (euros(f.montant)) }
                                             td { span class={ "statut " (cl) } { (st) } }
                                             td { div.actions-ligne {
@@ -567,6 +573,9 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
         @if x.id != 0 {
             @for genre in ["acompte", "solde", "totale"] {
                 form hidden id={ "facture-" (genre) } method="post" action={ "/devis/" (x.id) "/facture" } { input type="hidden" name="genre" value=(genre); }
+            }
+            @for f in d.factures.iter().filter(|f| f.devis_id == x.id) {
+                form hidden id={ "tit-" (f.id) } method="post" action={ "/factures/" (f.id) "/titre" } {}
             }
             @for k in d.contrats.iter().filter(|k| k.devis_id == x.id && k.statut != "signe") {
                 form hidden id={ "signe-" (k.id) } method="post" action={ "/contrats/" (k.id) "/statut" } {

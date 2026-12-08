@@ -20,6 +20,19 @@ pub fn nombre(x: f64) -> String {
 }
 
 /// Dossier de rangement par année : Documents/<Factures|Contrats>/<année>/
+/// Nom de fichier d'une facture (sans extension) : « Facture <n° devis> acompte / solde ».
+/// Si une autre facture du même type existe déjà pour ce numéro (facture annulée puis refaite), son id est ajouté.
+pub fn nom_facture(d: &Donnees, f: &Facture) -> String {
+    let genre = match f.genre.as_str() {
+        "acompte" => " acompte",
+        "solde" => " solde",
+        _ => "",
+    };
+    let doublon = d.factures.iter().any(|g| g.id != f.id && g.id < f.id && g.numero == f.numero && g.genre == f.genre);
+    let suffixe = if doublon { format!(" ({})", f.id) } else { String::new() };
+    format!("Facture {}{genre}{suffixe}", f.numero)
+}
+
 /// Dossier d'une location : « <documents>/<année>/<AAAA-MM-JJ> <Client> (<n° devis>) ».
 /// Devis, convention et factures d'une même location sont rangés ensemble ;
 /// l'année et la date sont celles du premier jour de location (sinon la date du devis).
@@ -190,6 +203,7 @@ pub fn enregistre_facture(db: &Db, d: &Donnees, x: &Devis, genre: &str) -> Resul
         notes: String::new(),
         docx: None,
         pdf: None,
+        titre: String::new(),
     };
     f.id = db.insert_facture(&f)?;
     Ok(f)
@@ -204,7 +218,7 @@ pub fn export_facture_word(d: &Donnees, f: &Facture) -> Result<Option<PathBuf>, 
         return Ok(None);
     }
     let modele = modele_docx(d, key).map_err(|e| format!("Facture Word non créée : {e}"))?;
-    let out = dossier_location(d, x).join(format!("Facture {}.docx", f.numero));
+    let out = dossier_location(d, x).join(format!("{}.docx", nom_facture(d, f)));
     docx::genere(&modele, &out, &valeurs_facture(d, f, x)).map_err(|e| format!("Facture Word non créée : {e}"))?;
     Ok(Some(out))
 }
@@ -219,7 +233,7 @@ pub fn export_facture_pdf(d: &Donnees, f: &Facture) -> Result<PathBuf, String> {
     } else {
         0.0
     };
-    let out = dossier_location(d, x).join(format!("Facture {}.pdf", f.numero));
+    let out = dossier_location(d, x).join(format!("{}.pdf", nom_facture(d, f)));
     crate::pdf::facture_pdf(&out, &d.entete(), f, x, client, d.motif(x.motif_code), &calc, deja)?;
     Ok(out)
 }
@@ -459,7 +473,7 @@ mod tests {
         // rangée dans le dossier de la location : <année>/<date> <client> (<n° devis>)/Facture <n°>.pdf
         let jour = x.premier_jour().unwrap_or(x.date_devis);
         let attendu = dir.join(jour.format("%Y").to_string()).join(format!("{} {} ({})", jour.format("%Y-%m-%d"), safe_name(&d.client_nom(x.client_id)), x.numero)).join(format!("Facture {}.pdf", f.numero));
-        assert_eq!(pdf, attendu);
+        assert_eq!(pdf, attendu, "facture totale : Facture <n° devis>.pdf");
         let _ = std::fs::remove_dir_all(dir);
     }
 
