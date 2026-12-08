@@ -383,6 +383,7 @@ pub async fn parametres(State(etat): State<App>, c: Connecte) -> Response {
             }
             (super::mails::carte_reglages(&d))
             (carte_ressources(&d))
+            (super::calendrier::carte_jours(&etat.db(None, |db| db.jours_speciaux()).unwrap_or_default(), d.today))
             div.carte #sauvegardes {
                 h3 { "Base de données — sauvegardes" }
                 p.gris { "Fichier : " span.mono { (metier::db_path().display()) } }

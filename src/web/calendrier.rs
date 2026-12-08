@@ -49,7 +49,6 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
     let occ = cal::occupations(&d, debut, fin);
     let periodes = cal::periodes(&occ);
     let speciaux = etat.db(None, |db| db.jours_speciaux()).unwrap_or_default();
-    let ecrire = c.peut_ecrire();
     // une période est en conflit si l'un de ses jours l'est
     let conflit = |p: &cal::Periode| occ.iter().filter(|o| o.devis_id == p.occ.devis_id && o.repetition == p.occ.repetition && o.jour >= p.debut && o.jour <= p.fin).any(|o| occ.iter().any(|q| cal::se_genent(o, q)));
     let suivis: std::collections::HashMap<i64, cal::Suivi> = occ.iter().map(|o| (o.devis_id, cal::suivi(&d, o.devis_id))).collect();
@@ -121,45 +120,8 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                     }
                 }
             }
-            div.carte #jours-speciaux {
-                h3 { "Jours fériés, vacances scolaires et fermetures" }
-                @if ecrire {
-                    form.barre method="post" action="/calendrier/jours" {
-                        select name="genre" {
-                            option value="ferie" { "Jour férié" }
-                            option value="vacances" { "Vacances scolaires" }
-                            option value="fermeture" { "Fermeture" }
-                        }
-                        input name="libelle" placeholder="Nom (ex. Noël, Semesterferien)" required style="min-width:16em";
-                        label.en-ligne { "du " input type="date" name="debut" required; }
-                        label.en-ligne { "au " input type="date" name="fin"; }
-                        input type="hidden" name="mois" value=(m.format("%Y-%m"));
-                        button.principal type="submit" { "Ajouter" }
-                    }
-                    p.aide { "Laisser « au » vide pour un seul jour." }
-                }
-                @let a_venir: Vec<&JourSpecial> = speciaux.iter().filter(|x| x.fin >= d.today - Duration::days(31)).collect();
-                @if a_venir.is_empty() {
-                    p.gris { "Aucun jour enregistré." }
-                } @else {
-                    table.liste {
-                        tbody {
-                            @for x in &a_venir {
-                                tr {
-                                    td { span class={ "special " (x.genre) } { (x.nom_genre()) } }
-                                    td { (x.libelle) }
-                                    td { @if x.debut == x.fin { (x.debut.format("%d/%m/%Y")) } @else { "du " (x.debut.format("%d/%m/%Y")) " au " (x.fin.format("%d/%m/%Y")) } }
-                                    td {
-                                        a.petit href={ "/calendrier?mois=" (x.debut.format("%Y-%m")) } { "voir" }
-                                        @if ecrire { " " (bouton_post(&format!("/calendrier/jours/{}/supprimer?mois={}", x.id, m.format("%Y-%m")), "✕", "petit", Some("Supprimer ce jour ?"))) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    @let anciens = speciaux.len() - a_venir.len();
-                    @if anciens > 0 { p.aide { (anciens) " jour(s) plus ancien(s) non affiché(s) dans cette liste (toujours visibles dans le calendrier)." } }
-                }
+            @if admin {
+                p.aide { "Jours fériés, vacances scolaires et fermetures : " a href="/parametres#jours-speciaux" { "à régler dans Paramètres" } "." }
             }
             div.carte {
                 h3 { "S'abonner depuis un agenda (Outlook, Apple, Thunderbird, téléphone…)" }
@@ -230,6 +192,55 @@ fn segments(periodes: &[cal::Periode], ws: NaiveDate) -> (Vec<Segment<'_>>, usiz
     (segs, voies.len())
 }
 
+
+/// Carte de saisie des jours fériés, vacances scolaires et fermetures (affichée dans Paramètres).
+pub fn carte_jours(speciaux: &[JourSpecial], aujourdhui: NaiveDate) -> maud::Markup {
+    let ecrire = true;
+    let d_today = aujourdhui;
+    html! {
+            div.carte #jours-speciaux {
+            h3 { "Jours fériés, vacances scolaires et fermetures" }
+            @if ecrire {
+                form.barre method="post" action="/calendrier/jours" {
+                    select name="genre" {
+                        option value="ferie" { "Jour férié" }
+                        option value="vacances" { "Vacances scolaires" }
+                        option value="fermeture" { "Fermeture" }
+                    }
+                    input name="libelle" placeholder="Nom (ex. Noël, Semesterferien)" required style="min-width:16em";
+                    label.en-ligne { "du " input type="date" name="debut" required; }
+                    label.en-ligne { "au " input type="date" name="fin"; }
+                    
+                    button.principal type="submit" { "Ajouter" }
+                }
+                p.aide { "Laisser « au » vide pour un seul jour." }
+            }
+            @let a_venir: Vec<&JourSpecial> = speciaux.iter().filter(|x| x.fin >= d_today - Duration::days(31)).collect();
+            @if a_venir.is_empty() {
+                p.gris { "Aucun jour enregistré." }
+            } @else {
+                table.liste {
+                    tbody {
+                        @for x in &a_venir {
+                            tr {
+                                td { span class={ "special " (x.genre) } { (x.nom_genre()) } }
+                                td { (x.libelle) }
+                                td { @if x.debut == x.fin { (x.debut.format("%d/%m/%Y")) } @else { "du " (x.debut.format("%d/%m/%Y")) " au " (x.fin.format("%d/%m/%Y")) } }
+                                td {
+                                    a.petit href={ "/calendrier?mois=" (x.debut.format("%Y-%m")) } { "voir" }
+                                    @if ecrire { " " (bouton_post(&format!("/calendrier/jours/{}/supprimer", x.id), "✕", "petit", Some("Supprimer ce jour ?"))) }
+                                }
+                            }
+                        }
+                    }
+                }
+                @let anciens = speciaux.len() - a_venir.len();
+                @if anciens > 0 { p.aide { (anciens) " jour(s) plus ancien(s) non affiché(s) dans cette liste (toujours visibles dans le calendrier)." } }
+            }
+        }
+    }
+}
+
 /// Case d'avancement : rien si pas encore fait, ☐ si fait, ☑ si finalisé.
 fn case(nom: &str, etat: Option<bool>, fini: &str, encours: &str) -> maud::Markup {
     html! {
@@ -250,9 +261,8 @@ pub struct FormJour {
     mois: String,
 }
 
-fn retour_mois(mois: &str) -> String {
-    let ok = mois.len() == 7 && mois.chars().all(|c| c.is_ascii_digit() || c == '-');
-    if ok { format!("/calendrier?mois={mois}#jours-speciaux") } else { "/calendrier#jours-speciaux".into() }
+fn retour_mois(_mois: &str) -> String {
+    "/parametres#jours-speciaux".into()
 }
 
 pub async fn ajoute_jour(State(etat): State<App>, c: Connecte, axum::Form(f): axum::Form<FormJour>) -> Response {

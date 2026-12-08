@@ -1038,6 +1038,12 @@ mod tests_etape4 {
         assert!(t.contains("vacances ") && t.contains("ferie ") && t.contains("Pfingstmontag"));
         let js = etat.db(None, |db| db.jours_speciaux()).unwrap();
         assert_eq!(js.len(), 2);
+        // la saisie se fait dans Paramètres
+        let (_, _, b) = envoie(&r, get("/parametres")).await;
+        let t = String::from_utf8_lossy(&b);
+        assert!(t.contains("id=\"jours-speciaux\"") && t.contains("Pfingstferien"));
+        let (_, _, b) = envoie(&r, get("/calendrier?mois=2031-05")).await;
+        assert!(!String::from_utf8_lossy(&b).contains("id=\"jours-speciaux\""));
         envoie(&r, post(&admin, &format!("/calendrier/jours/{}/supprimer", js[0].id), "")).await;
         assert_eq!(etat.db(None, |db| db.jours_speciaux()).unwrap().len(), 1);
 
