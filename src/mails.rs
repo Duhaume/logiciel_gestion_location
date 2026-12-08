@@ -3,7 +3,7 @@
 
 use crate::db::{Db, Devis};
 use crate::documents;
-use crate::metier::{safe_name, Donnees};
+use crate::metier::Donnees;
 use crate::pricing::{self, euros};
 use lettre::message::header::ContentType;
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
@@ -463,7 +463,7 @@ pub fn prepare_pieces(d: &Donnees, x: &Devis, choix: &[String]) -> Res<Vec<Piece
         let (genre, id) = c.split_once(':').map(|(g, i)| (g, i.parse::<i64>().unwrap_or(0))).unwrap_or((c.as_str(), 0));
         match genre {
             "devis" => {
-                let out = d.docs_dir("Devis").join(format!("{} - {}.pdf", x.numero, safe_name(&client.nom)));
+                let out = crate::documents::dossier_location(d, x).join(format!("Devis {}.pdf", x.numero));
                 crate::pdf::devis_pdf(&out, &d.entete(), x, client, d.motif(x.motif_code), &d.calc(x), &d.regles)?;
                 v.push(Piece { nom: format!("Devis {}.pdf", x.numero), octets: lit(&out)?, mime: "application/pdf" });
             }

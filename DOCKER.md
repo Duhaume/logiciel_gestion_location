@@ -30,7 +30,7 @@ compte administrateur.
 |---|---|---|
 | `donnees/` | `/data` | la base de données (à sauvegarder) |
 | `modeles/` (ou `DOSSIER_MODELES`) | `/docs` | vos modèles Word : Convention Type, Facture Accompte, Modèle factures |
-| `documents/` | `/documents` | devis, factures et conventions créés (aussi téléchargés depuis le navigateur) |
+| `documents/` | `/documents` | devis, factures et conventions créés, un dossier par location : `<année>/<AAAA-MM-JJ> <client> (<n° devis>)/` (aussi téléchargés depuis le navigateur) |
 | dossier `HISTORIQUE` | `/historique` | anciennes conventions et factures à reprendre |
 | dossier `DOSSIER_EXCEL` | `/import` | le dossier qui contient `Logiciel 24-26.xlsm` |
 

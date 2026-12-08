@@ -774,7 +774,7 @@ pub async fn pdf(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Quer
     let Some(x) = d.devis_by_id(id) else { return non_trouve(&etat, &c, "devis") };
     let Some(client) = d.client(x.client_id) else { return non_trouve(&etat, &c, "devis") };
     let calc = d.calc(x);
-    let out = d.docs_dir("Devis").join(format!("{} - {}.pdf", x.numero, metier::safe_name(&client.nom)));
+    let out = crate::documents::dossier_location(&d, x).join(format!("Devis {}.pdf", x.numero));
     match crate::pdf::devis_pdf(&out, &d.entete(), x, client, d.motif(x.motif_code), &calc, &d.regles) {
         Ok(()) => super::fichier_mode(&out, "application/pdf", v.en_ligne()),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("PDF non créé : {e}")).into_response(),

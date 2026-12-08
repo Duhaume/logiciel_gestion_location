@@ -6,7 +6,7 @@ use crate::db::{Db, Devis, Facture};
 use crate::docx;
 use crate::metier::{safe_name, Donnees};
 use crate::pricing::{self, euros};
-use chrono::{Datelike, NaiveDate};
+use chrono::Datelike;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -20,8 +20,14 @@ pub fn nombre(x: f64) -> String {
 }
 
 /// Dossier de rangement par année : Documents/<Factures|Contrats>/<année>/
-pub fn dossier_annee(d: &Donnees, sub: &str, jour: NaiveDate) -> PathBuf {
-    d.docs_dir(sub).join(jour.year().to_string())
+/// Dossier d'une location : « <documents>/<année>/<AAAA-MM-JJ> <Client> (<n° devis>) ».
+/// Devis, convention et factures d'une même location sont rangés ensemble ;
+/// l'année et la date sont celles du premier jour de location (sinon la date du devis).
+pub fn dossier_location(d: &Donnees, x: &Devis) -> PathBuf {
+    let jour = x.premier_jour().unwrap_or(x.date_devis);
+    PathBuf::from(d.p("dossier_documents"))
+        .join(jour.year().to_string())
+        .join(format!("{} {} ({})", jour.format("%Y-%m-%d"), safe_name(&d.client_nom(x.client_id)), x.numero))
 }
 
 /// Chemin .docx utilisable d'un modèle (un .doc est converti une fois avec LibreOffice).
@@ -198,7 +204,7 @@ pub fn export_facture_word(d: &Donnees, f: &Facture) -> Result<Option<PathBuf>, 
         return Ok(None);
     }
     let modele = modele_docx(d, key).map_err(|e| format!("Facture Word non créée : {e}"))?;
-    let out = dossier_annee(d, "Factures", f.date_facture).join(format!("Facture {} - {}.docx", f.numero, safe_name(&d.client_nom(x.client_id))));
+    let out = dossier_location(d, x).join(format!("Facture {}.docx", f.numero));
     docx::genere(&modele, &out, &valeurs_facture(d, f, x)).map_err(|e| format!("Facture Word non créée : {e}"))?;
     Ok(Some(out))
 }
@@ -213,7 +219,7 @@ pub fn export_facture_pdf(d: &Donnees, f: &Facture) -> Result<PathBuf, String> {
     } else {
         0.0
     };
-    let out = dossier_annee(d, "Factures", f.date_facture).join(format!("Facture {} - {}.pdf", f.numero, safe_name(&client.nom)));
+    let out = dossier_location(d, x).join(format!("Facture {}.pdf", f.numero));
     crate::pdf::facture_pdf(&out, &d.entete(), f, x, client, d.motif(x.motif_code), &calc, deja)?;
     Ok(out)
 }
@@ -314,8 +320,7 @@ pub fn genere_contrat(d: &Donnees, x: &Devis, valeurs: &BTreeMap<String, String>
     if modele.trim().is_empty() {
         return Err("Choisissez d'abord le modèle Word de la convention.".into());
     }
-    let out = dossier_annee(d, "Contrats", x.premier_jour().unwrap_or(d.today))
-        .join(format!("Convention {} - {}.docx", x.numero, safe_name(&d.client_nom(x.client_id))));
+    let out = dossier_location(d, x).join(format!("Convention {}.docx", x.numero));
     let src = docx::assure_docx(Path::new(&modele), &d.docs_dir("Modèles convertis"))?;
     let rap = docx::genere(&src, &out, valeurs)?;
     let mut message = format!("Convention créée ({} champ(s) remplis)", rap.remplis.values().sum::<usize>());
@@ -338,7 +343,7 @@ pub fn convention_integree_pdf(d: &Donnees, x: &Devis, valeurs: &BTreeMap<String
     let client = d.client(x.client_id).ok_or("client introuvable")?;
     let texte = crate::convention::remplit(&crate::convention::modele(&d.params), valeurs);
     let manquants = crate::convention::reperes(&texte);
-    let out = dossier_annee(d, "Contrats", x.premier_jour().unwrap_or(d.today)).join(format!("Convention {} - {}.pdf", x.numero, safe_name(&client.nom)));
+    let out = dossier_location(d, x).join(format!("Convention {}.pdf", x.numero));
     crate::pdf::convention_pdf(
         &out,
         &d.entete(),
@@ -450,7 +455,11 @@ mod tests {
         d.params.insert("modele_facture".into(), String::new());
         let (word, pdf, _) = fichiers_facture(&d, &f).unwrap();
         assert!(word.is_none());
-        assert!(pdf.exists() && pdf.to_string_lossy().contains("Factures"));
+        assert!(pdf.exists());
+        // rangée dans le dossier de la location : <année>/<date> <client> (<n° devis>)/Facture <n°>.pdf
+        let jour = x.premier_jour().unwrap_or(x.date_devis);
+        let attendu = dir.join(jour.format("%Y").to_string()).join(format!("{} {} ({})", jour.format("%Y-%m-%d"), safe_name(&d.client_nom(x.client_id)), x.numero)).join(format!("Facture {}.pdf", f.numero));
+        assert_eq!(pdf, attendu);
         let _ = std::fs::remove_dir_all(dir);
     }
 

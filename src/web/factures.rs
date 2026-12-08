@@ -3,7 +3,7 @@
 use super::{euros, fichier, lit_envoi, non_trouve, page, telechargement, titre, App, Connecte};
 use crate::db::Facture;
 use crate::documents::{self, ressemble_docx};
-use crate::metier::{genre_facture, safe_name, statut_facture, Donnees};
+use crate::metier::{genre_facture, statut_facture, Donnees};
 use crate::pricing;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::StatusCode;
@@ -244,7 +244,7 @@ pub async fn remplace_word(State(etat): State<App>, c: Connecte, Path(id): Path<
         let fa = trouve(&d, id).ok_or("Cette facture n'existe plus.")?;
         let x = d.devis_by_id(fa.devis_id).ok_or("devis introuvable")?;
         let cible = fa.docx.clone().map(std::path::PathBuf::from).unwrap_or_else(|| {
-            documents::dossier_annee(&d, "Factures", fa.date_facture).join(format!("Facture {} - {}.docx", fa.numero, safe_name(&d.client_nom(x.client_id))))
+            documents::dossier_location(&d, x).join(format!("Facture {}.docx", fa.numero))
         });
         if let Some(p) = cible.parent() {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
