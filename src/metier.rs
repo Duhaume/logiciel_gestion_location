@@ -155,7 +155,7 @@ pub fn charge_params(db: &Db) -> BTreeMap<String, String> {
         }
         params.insert(k.to_string(), val);
     }
-    for k in ["verrou_minutes", "devis_tri", "annees_ajoutees", "factures_pdf_integre", "convention_md", "convention_integree", "convention_titre", "convention_adresses", "tarifs_futurs_des"].into_iter()
+    for k in ["verrou_minutes", "devis_tri", "annees_ajoutees", "factures_pdf_integre", "convention_md", "convention_integree", "convention_titre", "convention_adresses", "tarifs_futurs_des", "calendrier_jeton"].into_iter()
         .chain(crate::pdf::TRAME_CLES.iter().map(|t| t.0))
         .chain(crate::mails::CLES_MAIL.iter().map(|t| t.0))
         .chain([crate::mails::CLE_MDP])

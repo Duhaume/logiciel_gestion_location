@@ -3,6 +3,7 @@
 mod clients;
 mod connexion;
 mod annees;
+mod calendrier;
 mod contrats;
 mod convention;
 mod devis;
@@ -111,6 +112,9 @@ pub fn routes(etat: App) -> Router {
         .route("/devis/nouveau", get(devis::nouveau))
         .route("/devis/edition", post(devis::edition))
         .route("/devis/{id}", get(devis::fiche))
+        .route("/calendrier", get(calendrier::ecran))
+        .route("/calendrier/lien", post(calendrier::nouveau_lien))
+        .route("/calendrier.ics", get(calendrier::ics))
         .route("/devis/{id}/pdf", get(devis::pdf))
         .route("/devis/{id}/statut", post(devis::statut))
         .route("/devis/{id}/supprimer", get(devis::confirme_suppression).post(devis::supprime))
@@ -257,10 +261,11 @@ impl FromRequestParts<App> for Connecte {
 
 // ------------------------------------------------------------------ mise en page
 
-const PAGES: [(&str, &str, &str, bool); 14] = [
+const PAGES: [(&str, &str, &str, bool); 15] = [
     ("tableau", "Tableau de bord", "/", true),
     ("clients", "Dossier clients", "/clients", true),
     ("devis", "Devis", "/devis", true),
+    ("calendrier", "Calendrier", "/calendrier", true),
     ("factures", "Factures", "/factures", true),
     ("contrats", "Contrats", "/contrats", true),
     ("mails", "Mails", "/mails", true),
@@ -947,6 +952,59 @@ mod tests_etape4 {
         let mut v = std::io::Cursor::new(Vec::new());
         image::RgbImage::from_pixel(4, 4, image::Rgb([140, 31, 41])).write_to(&mut v, image::ImageFormat::Png).unwrap();
         v.into_inner()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn calendrier_et_doubles_reservations() {
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        db.role = Some(Role::Admin);
+        // deux devis acceptés le même jour dans la salle, dont une soirée (code 9)
+        let jour = chrono::NaiveDate::from_ymd_opt(2031, 5, 14).unwrap();
+        let client = db.clients().unwrap()[0].id;
+        let mut a = crate::db::Devis::nouveau(jour - chrono::Duration::days(60));
+        a.client_id = client;
+        a.studio = 1.0;
+        a.jours = vec![jour];
+        a.statut = "accepte".into();
+        a.numero = crate::pricing::numero_devis(a.version, a.date_devis, a.client_id);
+        let ida = db.save_devis(&a).unwrap();
+        let mut b = a.clone();
+        b.client_id = db.clients().unwrap()[1].id;
+        b.numero = crate::pricing::numero_devis(b.version, b.date_devis, b.client_id);
+        b.studio = 9.0;
+        b.statut = "envoye".into();
+        let idb = db.save_devis(&b).unwrap();
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let admin = session(&r, crate::demo::LOGIN, crate::demo::MDP).await;
+        let get = |u: &str| Request::get(u).header("cookie", &admin).body(Body::empty()).unwrap();
+
+        let (st, _, b) = envoie(&r, get("/calendrier?mois=2031-05")).await;
+        assert_eq!(st, StatusCode::OK);
+        let t = String::from_utf8_lossy(&b);
+        assert!(t.contains("Mai 2031") && t.contains(&format!("/devis/{ida}")) && t.contains(&format!("/devis/{idb}")));
+        assert!(t.contains("occ ferme conflit") && t.contains("occ option conflit") && t.contains("Salle dès 16 h"));
+        // la fiche du devis signale la double réservation
+        let (_, _, b) = envoie(&r, get(&format!("/devis/{ida}"))).await;
+        assert!(String::from_utf8_lossy(&b).contains("Double réservation"));
+
+        // flux .ics : introuvable sans lien, puis avec le jeton secret
+        let ics = |q: &str| Request::get(format!("/calendrier.ics{q}")).header("host", "srv:9080").body(Body::empty()).unwrap();
+        assert_eq!(envoie(&r, ics("")).await.0, StatusCode::NOT_FOUND);
+        envoie(&r, post(&admin, "/calendrier/lien", "")).await;
+        let jeton = etat.db(None, |db| db.param("calendrier_jeton")).unwrap();
+        assert_eq!(jeton.len(), 40);
+        assert_eq!(envoie(&r, ics("?jeton=faux")).await.0, StatusCode::NOT_FOUND);
+        let (st, h, b) = envoie(&r, ics(&format!("?jeton={jeton}"))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(h.get(header::CONTENT_TYPE).unwrap().to_str().unwrap().starts_with("text/calendar"));
+        let t = String::from_utf8_lossy(&b).replace("\r\n ", "");
+        assert!(t.starts_with("BEGIN:VCALENDAR\r\n") && t.contains("DTSTART;VALUE=DATE:20310514") && t.contains("DTSTART;TZID=Europe/Vienna:20310514T160000"));
+        assert!(t.contains("STATUS:CONFIRMED") && t.contains("STATUS:TENTATIVE") && t.contains(&format!("URL:http://srv:9080/devis/{ida}")));
+        let (_, _, b) = envoie(&r, get("/calendrier")).await;
+        assert!(String::from_utf8_lossy(&b).contains(&format!("calendrier.ics?jeton={jeton}")));
     }
 
     #[tokio::test(flavor = "multi_thread")]

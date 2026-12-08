@@ -45,7 +45,7 @@ fn admin_seul(etat: &App, c: &Connecte, actif: &str) -> Option<Response> {
     (c.role() != Role::Admin).then(|| super::erreur(etat, c, actif, "Réservé aux administrateurs."))
 }
 
-fn resultat(etat: &App, c: &Connecte, r: Result<String, String>, vers: &str) -> Response {
+pub(super) fn resultat(etat: &App, c: &Connecte, r: Result<String, String>, vers: &str) -> Response {
     match r {
         Ok(m) => etat.flash(&c.token, m, false),
         Err(e) => etat.flash(&c.token, e, true),

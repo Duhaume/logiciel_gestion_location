@@ -448,6 +448,15 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
 
                 div {
                     div.carte #calcul {
+                        @let conflits = crate::calendrier::conflits(d, x);
+                        @if !conflits.is_empty() {
+                            div.flash.erreur {
+                                strong { "⚠ Double réservation" } " — déjà pris :"
+                                ul { @for o in &conflits {
+                                    li { (pricing::date_fr(o.jour)) " : " a href={ "/devis/" (o.devis_id) } { (o.client) } " (" (o.libelle_espaces()) ", " (crate::metier::statut_devis(&o.statut).0.to_lowercase()) ")" }
+                                } }
+                            }
+                        }
                         h2 { (calc.titre_fr) }
                         p.gris { (calc.titre_de) }
                         @if x.client_id != 0 { p.mono.gris { (x.numero) } }
