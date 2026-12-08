@@ -48,6 +48,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
     let occ = cal::occupations(&d, debut, fin);
     let jour = |j: NaiveDate| -> Vec<&Occupation> { occ.iter().filter(|o| o.jour == j).collect() };
     let conflit = |o: &Occupation| occ.iter().any(|p| cal::se_genent(o, p));
+    let suivis: std::collections::HashMap<i64, cal::Suivi> = occ.iter().map(|o| (o.devis_id, cal::suivi(&d, o.devis_id))).collect();
     let nb_mois = occ.iter().filter(|o| o.jour.month() == m.month()).map(|o| o.devis_id).collect::<std::collections::BTreeSet<_>>().len();
     let jeton = d.p("calendrier_jeton");
     let admin = c.role() == Role::Admin;
@@ -64,9 +65,9 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                 h2 { (MOIS[m.month0() as usize]) " " (m.year()) }
                 a.bouton href={ "/calendrier?mois=" (decale(m, 1).format("%Y-%m")) } { "→" }
                 a.bouton.petit href="/calendrier" { "Aujourd'hui" }
-                span.gris { (nb_mois) " location(s) ce mois-ci" }
+                span.gris { (nb_mois) " location(s) ce mois-ci · ☐ généré / à encaisser · ☑ signé / payé" }
                 span.legende {
-                    span.occ.ferme { "Accepté" } span.occ.option { "Option (brouillon / envoyé)" } span.occ.conflit.ferme { "Double réservation" }
+                    span.occ.option { "Option (brouillon / envoyé)" } span.occ.ferme { "Accepté" } span.occ.ferme.complet { "Signé et payé" } span.occ.conflit.ferme { "Double réservation" }
                 }
             }
             table.calendrier {
@@ -80,13 +81,21 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                                 td class={ @if hors { "hors " } @if j == d.today { "auj " } @if k >= 5 { "we" } } {
                                     div.num { (j.day()) }
                                     @for o in jour(j) {
-                                        a class={ "occ " @if o.ferme() { "ferme" } @else { "option" } @if conflit(o) { " conflit" } }
+                                        @let su = suivis.get(&o.devis_id).copied().unwrap_or_default();
+                                        a class={ "occ " @if !o.ferme() { "option" } @else if su.complet() { "ferme complet" } @else { "ferme" } @if conflit(o) { " conflit" } }
                                             href={ "/devis/" (o.devis_id) }
                                             title={ (o.numero) " — " (crate::metier::statut_devis(&o.statut).0) @if conflit(o) { " — double réservation !" } } {
                                             @if conflit(o) { "⚠ " }
                                             strong { (o.client) }
                                             br;
                                             small { (o.libelle_espaces()) }
+                                            @if su != cal::Suivi::default() {
+                                                span.suivi {
+                                                    (case("Contrat", su.contrat, "signé", "généré"))
+                                                    (case("Acompte", su.acompte, "payé", "à encaisser"))
+                                                    (case("Facture", su.facture, "payée", "à encaisser"))
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -120,6 +129,15 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
         },
     )
     .into_response()
+}
+
+/// Case d'avancement : rien si pas encore fait, ☐ si fait, ☑ si finalisé.
+fn case(nom: &str, etat: Option<bool>, fini: &str, encours: &str) -> maud::Markup {
+    html! {
+        @if let Some(ok) = etat {
+            span class={ "case " @if ok { "ok" } } title={ (nom) " : " @if ok { (fini) } @else { (encours) } } { @if ok { "☑ " } @else { "☐ " } (nom) }
+        }
+    }
 }
 
 /// Crée (ou remplace) le jeton secret du flux .ics.

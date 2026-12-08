@@ -990,6 +990,24 @@ mod tests_etape4 {
         let (_, _, b) = envoie(&r, get(&format!("/devis/{ida}"))).await;
         assert!(String::from_utf8_lossy(&b).contains("Double réservation"));
 
+        // suivi : contrat généré (☐), puis « Signée » depuis la fiche du devis (☑)
+        let k = etat.db(None, |db| {
+            db.role = Some(Role::Admin);
+            db.insert_contrat(&crate::db::Contrat { id: 0, devis_id: ida, modele: "m".into(), fichier: "/x.pdf".into(), date_creation: jour, statut: "genere".into(), pdf: None })
+        }).unwrap();
+        let (_, _, b) = envoie(&r, get("/calendrier?mois=2031-05")).await;
+        assert!(String::from_utf8_lossy(&b).contains("☐ Contrat"));
+        let (_, _, b) = envoie(&r, get(&format!("/devis/{ida}"))).await;
+        assert!(String::from_utf8_lossy(&b).contains(&format!("form=\"signe-{k}\"")));
+        let (st, h, _) = envoie(&r, post(&admin, &format!("/contrats/{k}/statut"), &format!("statut=signe&retour=%2Fdevis%2F{ida}"))).await;
+        assert_eq!(st, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), &format!("/devis/{ida}"));
+        let (_, _, b) = envoie(&r, get("/calendrier?mois=2031-05")).await;
+        assert!(String::from_utf8_lossy(&b).contains("☑ Contrat"));
+        // pas de redirection vers un autre site
+        let (_, h, _) = envoie(&r, post(&admin, &format!("/contrats/{k}/statut"), "statut=signe&retour=%2F%2Fexemple.org")).await;
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/contrats");
+
         // flux .ics : introuvable sans lien, puis avec le jeton secret
         let ics = |q: &str| Request::get(format!("/calendrier.ics{q}")).header("host", "srv:9080").body(Body::empty()).unwrap();
         assert_eq!(envoie(&r, ics("")).await.0, StatusCode::NOT_FOUND);

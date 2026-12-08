@@ -282,6 +282,9 @@ pub async fn remplace_word(State(etat): State<App>, c: Connecte, Path(id): Path<
 #[derive(Deserialize)]
 pub struct FormStatut {
     statut: String,
+    /// page où revenir (fiche du devis, calendrier) ; sinon la liste des contrats
+    #[serde(default)]
+    retour: String,
 }
 
 /// « Signé » passe aussi le devis en « Accepté » (daté du jour) s'il ne l'était pas.
@@ -306,7 +309,8 @@ pub async fn statut(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, F
         Ok(()) => etat.flash(&c.token, format!("Contrat : {}.", statut_contrat(&f.statut).0.to_lowercase()), false),
         Err(e) => etat.flash(&c.token, e, true),
     }
-    Redirect::to("/contrats").into_response()
+    let ok = (f.retour.starts_with("/devis/") || f.retour.starts_with("/calendrier")) && !f.retour.contains("//");
+    Redirect::to(if ok { f.retour.as_str() } else { "/contrats" }).into_response()
 }
 
 pub async fn supprime(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {

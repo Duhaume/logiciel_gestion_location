@@ -530,10 +530,15 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                                 p { span class={ "statut " (crate::metier::statut_contrat(&k.statut).1) } { (crate::metier::statut_contrat(&k.statut).0) }
                                     " · " (pricing::date_fr(k.date_creation)) " · "
                                     (super::bouton_voir(&format!("/contrats/{}/pdf", k.id), &format!("Convention {}", x.numero), "petit")) " "
-                                    a href={ "/contrats/" (k.id) "/pdf" } { "PDF" } " · " a href={ "/contrats/" (k.id) "/word" } { "Word" } }
+                                    a href={ "/contrats/" (k.id) "/pdf" } { "PDF" }
+                                    @if !k.fichier.to_lowercase().ends_with(".pdf") { " · " a href={ "/contrats/" (k.id) "/word" } { "Word" } }
+                                    @if c.peut_ecrire() && k.statut != "signe" {
+                                        " " button.petit type="submit" form={ "signe-" (k.id) } title="La convention signée est revenue : le devis passe aussi en « Accepté »" { "✔ Signée" }
+                                    }
+                                }
                             }
                             @if contrats.is_empty() { p.gris { "Aucun contrat pour ce devis." } }
-                            @if c.peut_ecrire() { a.bouton.petit href={ "/contrats?devis=" (x.id) } { "Préparer la convention (Word)" } }
+                            @if c.peut_ecrire() { a.bouton.petit href={ "/contrats?devis=" (x.id) } { "Préparer la convention" } }
                             @let envois: Vec<_> = d.envois.iter().filter(|e| e.devis_id == Some(x.id)).collect();
                             @if !envois.is_empty() {
                                 h3 { "Mails" }
@@ -560,6 +565,12 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
         @if x.id != 0 {
             @for genre in ["acompte", "solde", "totale"] {
                 form hidden id={ "facture-" (genre) } method="post" action={ "/devis/" (x.id) "/facture" } { input type="hidden" name="genre" value=(genre); }
+            }
+            @for k in d.contrats.iter().filter(|k| k.devis_id == x.id && k.statut != "signe") {
+                form hidden id={ "signe-" (k.id) } method="post" action={ "/contrats/" (k.id) "/statut" } {
+                    input type="hidden" name="statut" value="signe";
+                    input type="hidden" name="retour" value={ "/devis/" (x.id) };
+                }
             }
             @for f in d.factures.iter().filter(|f| f.devis_id == x.id && f.statut == "emise") {
                 form hidden id={ "payee-" (f.id) } method="post" action={ "/factures/" (f.id) "/statut" } {

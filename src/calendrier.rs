@@ -56,6 +56,28 @@ impl Occupation {
     }
 }
 
+/// Avancement administratif d'une location : `None` = pas encore fait, `Some(false)` = fait mais pas
+/// finalisé (contrat généré / facture à encaisser), `Some(true)` = finalisé (contrat signé / facture payée).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Suivi {
+    pub contrat: Option<bool>,
+    pub acompte: Option<bool>,
+    pub facture: Option<bool>,
+}
+
+impl Suivi {
+    /// Contrat signé et facture (solde ou totale) payée.
+    pub fn complet(&self) -> bool {
+        self.contrat == Some(true) && self.facture == Some(true) && self.acompte != Some(false)
+    }
+}
+
+pub fn suivi(d: &Donnees, devis_id: i64) -> Suivi {
+    let contrat = d.contrats.iter().filter(|k| k.devis_id == devis_id).map(|k| k.statut == "signe").reduce(|a, b| a || b);
+    let fact = |genres: &[&str]| d.factures.iter().filter(|f| f.devis_id == devis_id && f.statut != "annulee" && genres.contains(&f.genre.as_str())).map(|f| f.statut == "payee").reduce(|a, b| a && b);
+    Suivi { contrat, acompte: fact(&["acompte"]), facture: fact(&["solde", "totale"]) }
+}
+
 /// Le devis compte-t-il dans le calendrier ? (refusés et annulés : non)
 pub fn actif(x: &Devis) -> bool {
     matches!(x.statut.as_str(), "brouillon" | "envoye" | "accepte")
