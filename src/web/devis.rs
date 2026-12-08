@@ -485,7 +485,7 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                             (super::bouton_voir(&format!("/devis/{}/pdf", x.id), &format!("Devis {}", x.numero), ""))
                             a.bouton href={ "/devis/" (x.id) "/pdf" } { "Télécharger le PDF" }
                         }
-                        @if x.id != 0 && c.peut_ecrire() {
+                        @if x.id != 0 && c.peut_ecrire() && crate::metier::page_permise(c.role(), "mails") {
                             a.bouton href={ "/devis/" (x.id) "/mail" } title="Devis, convention, factures en pièces jointes" { "✉ Envoyer par mail" }
                         }
                     }
@@ -524,6 +524,7 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                                     }
                                 }
                             }
+                            @if crate::metier::page_permise(c.role(), "contrats") {
                             h3 { "Contrat" }
                             @let contrats: Vec<_> = d.contrats.iter().filter(|k| k.devis_id == x.id).collect();
                             @for k in &contrats {
@@ -539,8 +540,9 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                             }
                             @if contrats.is_empty() { p.gris { "Aucun contrat pour ce devis." } }
                             @if c.peut_ecrire() { a.bouton.petit href={ "/contrats?devis=" (x.id) } { "Préparer la convention" } }
+                            }
                             @let envois: Vec<_> = d.envois.iter().filter(|e| e.devis_id == Some(x.id)).collect();
-                            @if !envois.is_empty() {
+                            @if !envois.is_empty() && crate::metier::page_permise(c.role(), "mails") {
                                 h3 { "Mails" }
                                 ul.journal {
                                     @for e in &envois {

@@ -3,6 +3,7 @@
 use super::reglages::resultat;
 use super::{bouton_post, page, titre, App, Connecte};
 use crate::calendrier as cal;
+use crate::db::JourSpecial;
 use crate::comptes::Role;
 use crate::metier::Donnees;
 use axum::extract::{Query, State};
@@ -47,6 +48,8 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
     let fin = fin_mois + Duration::days(6 - fin_mois.weekday().num_days_from_monday() as i64);
     let occ = cal::occupations(&d, debut, fin);
     let periodes = cal::periodes(&occ);
+    let speciaux = etat.db(None, |db| db.jours_speciaux()).unwrap_or_default();
+    let ecrire = c.peut_ecrire();
     // une période est en conflit si l'un de ses jours l'est
     let conflit = |p: &cal::Periode| occ.iter().filter(|o| o.devis_id == p.occ.devis_id && o.repetition == p.occ.repetition && o.jour >= p.debut && o.jour <= p.fin).any(|o| occ.iter().any(|q| cal::se_genent(o, q)));
     let suivis: std::collections::HashMap<i64, cal::Suivi> = occ.iter().map(|o| (o.devis_id, cal::suivi(&d, o.devis_id))).collect();
@@ -67,6 +70,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                 a.bouton href={ "/calendrier?mois=" (decale(m, 1).format("%Y-%m")) } { "→" }
                 a.bouton.petit href="/calendrier" { "Aujourd'hui" }
                 span.gris { (nb_mois) " location(s) ce mois-ci · ☐ généré / à encaisser · ☑ signé / payé" }
+                span.legende-jours { span.special.ferie { "Férié" } span.special.vacances { "Vacances" } span.special.fermeture { "Fermeture" } }
                 span.legende {
                     span.occ.option { "Option (brouillon / envoyé)" } span.occ.ferme { "Accepté" } span.occ.ferme.complet title="Avant la location : contrat signé et acompte payé. Après : facture payée aussi." { "En règle" } span.occ.conflit.ferme { "Double réservation" }
                 }
@@ -79,9 +83,15 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                     div.semaine style={ "grid-template-rows: 24px repeat(" (voies) ", auto) minmax(14px, 1fr)" } {
                         @for k in 0..7 {
                             @let j = ws + Duration::days(k);
-                            div class={ "jour " @if j.month() != m.month() { "hors " } @if j == d.today { "auj " } @if k >= 5 { "we" } }
-                                style={ "grid-column:" (k + 1) ";grid-row:1 / span " (voies + 2) } {
-                                div.num { (j.day()) }
+                            @let sp: Vec<&JourSpecial> = speciaux.iter().filter(|x| x.contient(j)).collect();
+                            div class={ "jour " @if j.month() != m.month() { "hors " } @if j == d.today { "auj " } @if k >= 5 { "we " } @for x in &sp { (x.genre) " " } }
+                                style={ "grid-column:" (k + 1) ";grid-row:1 / span " (voies + 2) }
+                                title=[(!sp.is_empty()).then(|| sp.iter().map(|x| format!("{} : {}", x.nom_genre(), x.libelle)).collect::<Vec<_>>().join("\n"))] {
+                                div.num {
+                                    // libellé au premier jour de la période et chaque lundi
+                                    @for x in &sp { @if x.debut == j || k == 0 { span class={ "special " (x.genre) } { (x.libelle) } } }
+                                    span { (j.day()) }
+                                }
                             }
                         }
                         @for sg in &segs {
@@ -109,6 +119,46 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                             }
                         }
                     }
+                }
+            }
+            div.carte #jours-speciaux {
+                h3 { "Jours fériés, vacances scolaires et fermetures" }
+                @if ecrire {
+                    form.barre method="post" action="/calendrier/jours" {
+                        select name="genre" {
+                            option value="ferie" { "Jour férié" }
+                            option value="vacances" { "Vacances scolaires" }
+                            option value="fermeture" { "Fermeture" }
+                        }
+                        input name="libelle" placeholder="Nom (ex. Noël, Semesterferien)" required style="min-width:16em";
+                        label.en-ligne { "du " input type="date" name="debut" required; }
+                        label.en-ligne { "au " input type="date" name="fin"; }
+                        input type="hidden" name="mois" value=(m.format("%Y-%m"));
+                        button.principal type="submit" { "Ajouter" }
+                    }
+                    p.aide { "Laisser « au » vide pour un seul jour." }
+                }
+                @let a_venir: Vec<&JourSpecial> = speciaux.iter().filter(|x| x.fin >= d.today - Duration::days(31)).collect();
+                @if a_venir.is_empty() {
+                    p.gris { "Aucun jour enregistré." }
+                } @else {
+                    table.liste {
+                        tbody {
+                            @for x in &a_venir {
+                                tr {
+                                    td { span class={ "special " (x.genre) } { (x.nom_genre()) } }
+                                    td { (x.libelle) }
+                                    td { @if x.debut == x.fin { (x.debut.format("%d/%m/%Y")) } @else { "du " (x.debut.format("%d/%m/%Y")) " au " (x.fin.format("%d/%m/%Y")) } }
+                                    td {
+                                        a.petit href={ "/calendrier?mois=" (x.debut.format("%Y-%m")) } { "voir" }
+                                        @if ecrire { " " (bouton_post(&format!("/calendrier/jours/{}/supprimer?mois={}", x.id, m.format("%Y-%m")), "✕", "petit", Some("Supprimer ce jour ?"))) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    @let anciens = speciaux.len() - a_venir.len();
+                    @if anciens > 0 { p.aide { (anciens) " jour(s) plus ancien(s) non affiché(s) dans cette liste (toujours visibles dans le calendrier)." } }
                 }
             }
             div.carte {
@@ -187,6 +237,46 @@ fn case(nom: &str, etat: Option<bool>, fini: &str, encours: &str) -> maud::Marku
             span class={ "case " @if ok { "ok" } } title={ (nom) " : " @if ok { (fini) } @else { (encours) } } { @if ok { "☑ " } @else { "☐ " } (nom) }
         }
     }
+}
+
+#[derive(Deserialize)]
+pub struct FormJour {
+    genre: String,
+    libelle: String,
+    debut: String,
+    #[serde(default)]
+    fin: String,
+    #[serde(default)]
+    mois: String,
+}
+
+fn retour_mois(mois: &str) -> String {
+    let ok = mois.len() == 7 && mois.chars().all(|c| c.is_ascii_digit() || c == '-');
+    if ok { format!("/calendrier?mois={mois}#jours-speciaux") } else { "/calendrier#jours-speciaux".into() }
+}
+
+pub async fn ajoute_jour(State(etat): State<App>, c: Connecte, axum::Form(f): axum::Form<FormJour>) -> Response {
+    let date = |s: &str| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok();
+    let r = match date(&f.debut) {
+        Some(debut) => {
+            let fin = date(&f.fin).unwrap_or(debut);
+            let j = JourSpecial { id: 0, genre: f.genre.clone(), libelle: f.libelle.trim().to_string(), debut, fin };
+            etat.db(Some(c.role()), |db| db.ajoute_jour_special(&j)).map(|_| format!("« {} » ajouté au calendrier.", j.libelle))
+        }
+        None => Err("Date de début invalide.".into()),
+    };
+    resultat(&etat, &c, r, &retour_mois(&f.mois))
+}
+
+#[derive(Deserialize, Default)]
+pub struct Mois {
+    #[serde(default)]
+    mois: String,
+}
+
+pub async fn supprime_jour(State(etat): State<App>, c: Connecte, axum::extract::Path(id): axum::extract::Path<i64>, Query(q): Query<Mois>) -> Response {
+    let r = etat.db(Some(c.role()), |db| db.supprime_jour_special(id)).map(|_| "Jour supprimé du calendrier.".to_string());
+    resultat(&etat, &c, r, &retour_mois(&q.mois))
 }
 
 /// Crée (ou remplace) le jeton secret du flux .ics.

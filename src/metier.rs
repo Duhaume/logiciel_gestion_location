@@ -444,10 +444,31 @@ pub fn mot_de_passe_provisoire() -> String {
 }
 
 /// Pages réservées selon le rôle.
+/// Page (au sens de `page_permise`) dont dépend une adresse, pour bloquer aussi les accès directs.
+pub fn page_du_chemin(chemin: &str) -> Option<&'static str> {
+    let sous = |p: &str| chemin == p || chemin.starts_with(&format!("{p}/")) || chemin.starts_with(&format!("{p}?"));
+    if sous("/contrats") {
+        Some("contrats")
+    } else if sous("/mails") || sous("/mailing") || (chemin.starts_with("/devis/") && chemin.ends_with("/mail")) {
+        Some("mails")
+    } else if sous("/recettes") {
+        Some("recettes")
+    } else if sous("/charges") {
+        Some("charges")
+    } else if sous("/bilan") || sous("/previsions") {
+        Some("bilan")
+    } else if sous("/lots") {
+        Some("lots")
+    } else {
+        None
+    }
+}
+
 pub fn page_permise(role: Role, page: &str) -> bool {
     match page {
         "parametres" | "comptes" | "mise-en-page" => role == Role::Admin,
-        "lots" => role != Role::Lecture,
+        // comptes de consultation : ni contrats, ni mails, ni finances (recettes, charges, bilan)
+        "lots" | "contrats" | "mails" | "recettes" | "charges" | "bilan" => role != Role::Lecture,
         _ => true,
     }
 }
@@ -494,6 +515,16 @@ mod tests {
         assert!(page_permise(Role::Admin, "comptes"));
         assert!(!page_permise(Role::Gestion, "comptes") && !page_permise(Role::Gestion, "parametres") && page_permise(Role::Gestion, "lots"));
         assert!(!page_permise(Role::Lecture, "lots"));
+        for p in ["contrats", "mails", "recettes", "charges", "bilan"] {
+            assert!(!page_permise(Role::Lecture, p) && page_permise(Role::Gestion, p));
+        }
+        assert!(page_permise(Role::Lecture, "devis") && page_permise(Role::Lecture, "factures") && page_permise(Role::Lecture, "calendrier"));
+        assert_eq!(page_du_chemin("/contrats/3/pdf"), Some("contrats"));
+        assert_eq!(page_du_chemin("/devis/3/mail"), Some("mails"));
+        assert_eq!(page_du_chemin("/mails/groupe"), Some("mails"));
+        assert_eq!(page_du_chemin("/previsions/2/supprimer"), Some("bilan"));
+        assert_eq!(page_du_chemin("/devis/3"), None);
+        assert_eq!(page_du_chemin("/contratsx"), None);
         let p = mot_de_passe_provisoire();
         assert!(crate::comptes::controle_mdp(&p).is_ok(), "{p}");
     }

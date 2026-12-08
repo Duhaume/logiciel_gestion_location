@@ -289,3 +289,15 @@ button.champ:hover { background: #efe6e6; border-color: #c9a2a5; }
 .occ .suivi .case { opacity: .8; white-space: nowrap; }
 .occ .suivi .case.ok { opacity: 1; font-weight: 600; }
 .occ.option .suivi .case.ok { color: #2f7d4f; }
+
+/* jours fériés / vacances / fermetures */
+div.calendrier .jour.vacances { background: #eef4fb; }
+div.calendrier .jour.ferie { background: #fdf1e3; }
+div.calendrier .jour.fermeture { background: repeating-linear-gradient(135deg, #f1efed, #f1efed 6px, #e8e4e0 6px, #e8e4e0 12px); }
+div.calendrier .num { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+div.calendrier .num span:last-child { margin-left: auto; }
+.special { font-size: 10.5px; padding: 1px 5px; border-radius: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.special.vacances { background: #d7e6f6; color: #24507a; }
+.special.ferie { background: #f6d9b3; color: #7a4a10; }
+.special.fermeture { background: #ddd8d3; color: #4d4640; }
+.legende-jours { display: flex; gap: 6px; }

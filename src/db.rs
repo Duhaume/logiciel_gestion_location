@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS tarifs (
     prix      REAL NOT NULL,
     PRIMARY KEY (categorie, code)
 );
+-- jours fériés, vacances scolaires et fermetures, saisis à la main pour le calendrier
+CREATE TABLE IF NOT EXISTS jours_speciaux (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    genre   TEXT NOT NULL CHECK (genre IN ('ferie','vacances','fermeture')),
+    libelle TEXT NOT NULL DEFAULT '',
+    debut   TEXT NOT NULL,
+    fin     TEXT NOT NULL
+);
 -- nouvelle grille de tarifs, appliquée aux locations à partir de la date « tarifs_futurs_des »
 CREATE TABLE IF NOT EXISTS tarifs_futurs (
     categorie TEXT NOT NULL CHECK (categorie IN ('studio','foyer','reunion','technicien')),
@@ -283,6 +291,29 @@ pub struct Facture {
     /// Version Word modifiable (.docx) et version PDF archivée.
     pub docx: Option<String>,
     pub pdf: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct JourSpecial {
+    pub id: i64,
+    /// « ferie », « vacances » ou « fermeture »
+    pub genre: String,
+    pub libelle: String,
+    pub debut: NaiveDate,
+    pub fin: NaiveDate,
+}
+
+impl JourSpecial {
+    pub fn nom_genre(&self) -> &'static str {
+        match self.genre.as_str() {
+            "ferie" => "Jour férié",
+            "vacances" => "Vacances scolaires",
+            _ => "Fermeture",
+        }
+    }
+    pub fn contient(&self, j: NaiveDate) -> bool {
+        j >= self.debut && j <= self.fin
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -575,6 +606,41 @@ impl Db {
             .map_err(e)?;
         Ok(())
     }
+    pub fn jours_speciaux(&self) -> Res<Vec<JourSpecial>> {
+        let mut st = self.conn.prepare("SELECT id,genre,libelle,debut,fin FROM jours_speciaux ORDER BY debut, fin, id").map_err(e)?;
+        let rows = st
+            .query_map([], |r| {
+                let d = |i: usize| -> rusqlite::Result<NaiveDate> {
+                    let s: String = r.get(i)?;
+                    NaiveDate::parse_from_str(&s, "%Y-%m-%d").map_err(|x| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(x)))
+                };
+                Ok(JourSpecial { id: r.get(0)?, genre: r.get(1)?, libelle: r.get(2)?, debut: d(3)?, fin: d(4)? })
+            })
+            .map_err(e)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(e)
+    }
+    pub fn ajoute_jour_special(&self, j: &JourSpecial) -> Res<i64> {
+        self.ecrire()?;
+        if !["ferie", "vacances", "fermeture"].contains(&j.genre.as_str()) {
+            return Err("Type inconnu.".into());
+        }
+        if j.fin < j.debut {
+            return Err("La date de fin est avant la date de début.".into());
+        }
+        self.conn
+            .execute(
+                "INSERT INTO jours_speciaux(genre,libelle,debut,fin) VALUES (?1,?2,?3,?4)",
+                params![j.genre, j.libelle, j.debut.format("%Y-%m-%d").to_string(), j.fin.format("%Y-%m-%d").to_string()],
+            )
+            .map_err(e)?;
+        Ok(self.conn.last_insert_rowid())
+    }
+    pub fn supprime_jour_special(&self, id: i64) -> Res<()> {
+        self.ecrire()?;
+        self.conn.execute("DELETE FROM jours_speciaux WHERE id=?1", params![id]).map_err(e)?;
+        Ok(())
+    }
+
     pub fn tarifs(&self) -> Res<Vec<Tarif>> {
         self.tarifs_grille(false)
     }

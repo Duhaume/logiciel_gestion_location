@@ -68,7 +68,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
             todo.push(("orange", format!("Devis {} accepté sans facture d'acompte — {}", x.numero, d.client_nom(x.client_id)), format!("/devis/{}", x.id)));
         }
         if a_venir && !d.contrats.iter().any(|k| k.devis_id == x.id) {
-            todo.push(("gris", format!("Contrat à générer pour {} — {}", x.numero, d.client_nom(x.client_id)), format!("/contrats?devis={}", x.id)));
+            todo.push(("gris", format!("Contrat à générer pour {} — {}", x.numero, d.client_nom(x.client_id)), if crate::metier::page_permise(c.role(), "contrats") { format!("/contrats?devis={}", x.id) } else { format!("/devis/{}", x.id) }));
         }
     }
     for x in d.devis.iter().filter(|x| x.statut == "envoye") {
@@ -86,11 +86,15 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
         html! {
             (titre("Tableau de bord", "Vue d'ensemble des locations, du chiffre d'affaires et des encaissements."))
             div.cartes {
+                @if crate::metier::page_permise(c.role(), "recettes") {
                 div.chiffre { small { "Recettes " (an) } strong.rouge { (euros(ca)) } span.gris { (acceptes.len()) " location(s) acceptée(s)" } }
+                }
                 div.chiffre { small { "Devis en attente" } strong.orange { (attente.len()) } span.gris { (euros(attente.iter().map(|x| x.total).sum())) } }
                 div.chiffre { small { "À encaisser" } strong class=(if en_retard > 0 { "rouge" } else { "vert" }) { (euros(a_encaisser)) } span.gris { (en_retard) " facture(s) en retard" } }
                 div.chiffre { small { "À payer (passés)" } strong class=(if total_a_payer > 0.0 { "rouge" } else { "vert" }) { (euros(total_a_payer)) } span.gris { (a_payer.len()) " événement(s) non soldé(s)" } }
-                div.chiffre { small { "Résultat " (an) } strong.vert { (euros(ca - charges)) } span.gris { "charges : " (euros(charges)) } }
+                @if crate::metier::page_permise(c.role(), "bilan") {
+                    div.chiffre { small { "Résultat " (an) } strong.vert { (euros(ca - charges)) } span.gris { "charges : " (euros(charges)) } }
+                }
             }
             @if c.peut_ecrire() {
                 div.actions {

@@ -114,6 +114,8 @@ pub fn routes(etat: App) -> Router {
         .route("/devis/{id}", get(devis::fiche))
         .route("/calendrier", get(calendrier::ecran))
         .route("/calendrier/lien", post(calendrier::nouveau_lien))
+        .route("/calendrier/jours", post(calendrier::ajoute_jour))
+        .route("/calendrier/jours/{id}/supprimer", post(calendrier::supprime_jour))
         .route("/calendrier.ics", get(calendrier::ics))
         .route("/devis/{id}/pdf", get(devis::pdf))
         .route("/devis/{id}/statut", post(devis::statut))
@@ -249,6 +251,13 @@ impl FromRequestParts<App> for Connecte {
             Some((role, 1)) => {
                 let mut user = user;
                 user.role = Role::depuis(&role);
+                // pages interdites à ce rôle, même par un lien direct (ex. PDF d'un contrat)
+                if let Some(p) = metier::page_du_chemin(parts.uri.path()) {
+                    if !metier::page_permise(user.role, p) {
+                        etat.flash(&token, "Votre compte n'a pas accès à cette page.", true);
+                        return Err(redirige(&parts.headers, "/"));
+                    }
+                }
                 Ok(Connecte { token, user })
             }
             _ => {
@@ -915,8 +924,21 @@ mod tests_etape3 {
         // compte en consultation : pas de lot ni de charge
         let (_, h, _) = envoie(&r, login("lecteur", "Lecture#2026")).await;
         let cl = h.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
-        let (_, _, t) = envoie(&r, Request::get("/lots").header("cookie", &cl).body(Body::empty()).unwrap()).await;
-        assert!(t.contains("consultation seule"));
+        let (st, h, _) = envoie(&r, Request::get("/lots").header("cookie", &cl).body(Body::empty()).unwrap()).await;
+        assert!(st.is_redirection() && h.get(header::LOCATION).unwrap() == "/");
+        // ni recettes, ni charges, ni bilan, ni contrats, ni mails ; devis, factures et calendrier restent visibles
+        for u in ["/recettes", "/charges", "/bilan", "/contrats", "/contrats/1/pdf", "/mails", "/mails/groupe"] {
+            let (st, h, _) = envoie(&r, Request::get(u).header("cookie", &cl).body(Body::empty()).unwrap()).await;
+            assert!(st.is_redirection() && h.get(header::LOCATION).unwrap() == "/", "{u}");
+        }
+        for u in ["/devis", "/factures", "/calendrier", "/clients"] {
+            assert_eq!(envoie(&r, Request::get(u).header("cookie", &cl).body(Body::empty()).unwrap()).await.0, StatusCode::OK, "{u}");
+        }
+        envoie(&r, Request::get("/bilan").header("cookie", &cl).body(Body::empty()).unwrap()).await;
+        let (_, _, t) = envoie(&r, Request::get("/").header("cookie", &cl).body(Body::empty()).unwrap()).await;
+        assert!(t.contains("pas accès à cette page"));
+        assert!(!t.contains("href=\"/recettes\"") && !t.contains("href=\"/contrats\""));
+        assert!(!t.contains("Résultat "), "pas de chiffres financiers");
         let n = etat.db(None, |db| db.charges().unwrap().len());
         envoie(&r, Request::post("/charges").header("cookie", &cl).header("content-type", "application/x-www-form-urlencoded").body(Body::from(format!("jour={an}-01-01&intitule=X&montant=10&label=Autre"))).unwrap()).await;
         assert_eq!(etat.db(None, |db| db.charges().unwrap().len()), n);
@@ -1004,6 +1026,18 @@ mod tests_etape4 {
         assert_eq!(h.get(header::LOCATION).unwrap(), &format!("/devis/{ida}"));
         let (_, _, b) = envoie(&r, get("/calendrier?mois=2031-05")).await;
         assert!(String::from_utf8_lossy(&b).contains("☑ Contrat"));
+        // jours fériés et vacances saisis à la main
+        envoie(&r, post(&admin, "/calendrier/jours", "genre=vacances&libelle=Pfingstferien&debut=2031-05-12&fin=2031-05-16&mois=2031-05")).await;
+        envoie(&r, post(&admin, "/calendrier/jours", "genre=ferie&libelle=Pfingstmontag&debut=2031-05-12&fin=&mois=2031-05")).await;
+        let (_, _, b) = envoie(&r, get("/calendrier?mois=2031-05")).await;
+        let t = String::from_utf8_lossy(&b);
+        assert!(t.contains("special vacances") && t.contains("Pfingstferien") && t.contains("jour we") == t.contains("jour we"));
+        assert!(t.contains("vacances ") && t.contains("ferie ") && t.contains("Pfingstmontag"));
+        let js = etat.db(None, |db| db.jours_speciaux()).unwrap();
+        assert_eq!(js.len(), 2);
+        envoie(&r, post(&admin, &format!("/calendrier/jours/{}/supprimer", js[0].id), "")).await;
+        assert_eq!(etat.db(None, |db| db.jours_speciaux()).unwrap().len(), 1);
+
         // pas de redirection vers un autre site
         let (_, h, _) = envoie(&r, post(&admin, &format!("/contrats/{k}/statut"), "statut=signe&retour=%2F%2Fexemple.org")).await;
         assert_eq!(h.get(header::LOCATION).unwrap(), "/contrats");
@@ -1312,7 +1346,7 @@ mod tests_mails {
         assert!(t.contains("Bonjour Paul Durand"), "repère {{Contact}} remplacé");
         // compte en consultation : pas d'envoi
         let rep = r.clone().oneshot(Request::get(format!("/devis/{}/mail", x.id)).header("cookie", &lecteur).body(Body::empty()).unwrap()).await.unwrap();
-        assert!(texte(rep).await.contains("consultation seule"));
+        assert!(rep.status().is_redirection() && rep.headers().get(header::LOCATION).unwrap() == "/", "pas d'accès aux mails");
 
         // envoi SMTP avec le devis en pièce jointe et une copie cachée
         let corps = format!("modele=1&a=paul%40festival.example&cc=&objet=Votre+devis+{}&corps=Bonjour%0D%0A%0D%0AVoici+le+devis.&piece=devis&action=envoyer", x.numero);
