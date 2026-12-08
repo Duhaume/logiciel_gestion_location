@@ -67,7 +67,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                 a.bouton.petit href="/calendrier" { "Aujourd'hui" }
                 span.gris { (nb_mois) " location(s) ce mois-ci · ☐ généré / à encaisser · ☑ signé / payé" }
                 span.legende {
-                    span.occ.option { "Option (brouillon / envoyé)" } span.occ.ferme { "Accepté" } span.occ.ferme.complet { "Signé et payé" } span.occ.conflit.ferme { "Double réservation" }
+                    span.occ.option { "Option (brouillon / envoyé)" } span.occ.ferme { "Accepté" } span.occ.ferme.complet title="Avant la location : contrat signé et acompte payé. Après : facture payée aussi." { "En règle" } span.occ.conflit.ferme { "Double réservation" }
                 }
             }
             table.calendrier {
@@ -82,7 +82,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                                     div.num { (j.day()) }
                                     @for o in jour(j) {
                                         @let su = suivis.get(&o.devis_id).copied().unwrap_or_default();
-                                        a class={ "occ " @if !o.ferme() { "option" } @else if su.complet() { "ferme complet" } @else { "ferme" } @if conflit(o) { " conflit" } }
+                                        a class={ "occ " @if !o.ferme() { "option" } @else if su.en_regle(o.fin, d.today) { "ferme complet" } @else { "ferme" } @if conflit(o) { " conflit" } }
                                             href={ "/devis/" (o.devis_id) }
                                             title={ (o.numero) " — " (crate::metier::statut_devis(&o.statut).0) @if conflit(o) { " — double réservation !" } } {
                                             @if conflit(o) { "⚠ " }

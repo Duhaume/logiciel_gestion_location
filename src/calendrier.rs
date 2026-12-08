@@ -35,6 +35,8 @@ pub struct Occupation {
     /// location de la salle en soirée (code 9) : à partir de 16 h
     pub soiree: bool,
     pub repetition: bool,
+    /// dernier jour de location du devis (pour l'état « en règle »)
+    pub fin: NaiveDate,
 }
 
 impl Occupation {
@@ -66,9 +68,18 @@ pub struct Suivi {
 }
 
 impl Suivi {
-    /// Contrat signé et facture (solde ou totale) payée.
-    pub fn complet(&self) -> bool {
-        self.contrat == Some(true) && self.facture == Some(true) && self.acompte != Some(false)
+    /// Location « en règle » :
+    /// - jusqu'au dernier jour de location : contrat signé et acompte payé (ou facture déjà payée) ;
+    /// - après : contrat signé et facture (solde ou totale) payée, sans acompte en attente.
+    pub fn en_regle(&self, dernier_jour: NaiveDate, aujourdhui: NaiveDate) -> bool {
+        if self.contrat != Some(true) {
+            return false;
+        }
+        if aujourdhui <= dernier_jour {
+            self.acompte == Some(true) || self.facture == Some(true)
+        } else {
+            self.facture == Some(true) && self.acompte != Some(false)
+        }
     }
 }
 
@@ -102,14 +113,15 @@ pub fn occupations_devis(d: &Donnees, x: &Devis) -> Vec<Occupation> {
     let client = d.client_nom(x.client_id);
     let esp = espaces(x);
     let soiree = pricing::est_soiree(x);
+    let fin = x.dernier_jour().unwrap_or(x.date_devis);
     let mut v: Vec<Occupation> = x
         .jours
         .iter()
-        .map(|&jour| Occupation { jour, devis_id: x.id, numero: x.numero.clone(), client: client.clone(), statut: x.statut.clone(), espaces: esp.clone(), soiree, repetition: false })
+        .map(|&jour| Occupation { jour, devis_id: x.id, numero: x.numero.clone(), client: client.clone(), statut: x.statut.clone(), espaces: esp.clone(), soiree, repetition: false, fin })
         .collect();
     for &jour in &x.repetitions {
         if !x.jours.contains(&jour) {
-            v.push(Occupation { jour, devis_id: x.id, numero: x.numero.clone(), client: client.clone(), statut: x.statut.clone(), espaces: vec![Espace::Salle], soiree: false, repetition: true });
+            v.push(Occupation { jour, devis_id: x.id, numero: x.numero.clone(), client: client.clone(), statut: x.statut.clone(), espaces: vec![Espace::Salle], soiree: false, repetition: true, fin });
         }
     }
     v
@@ -240,7 +252,7 @@ mod tests {
     use super::*;
 
     fn o(jour: u32, id: i64, esp: Vec<Espace>) -> Occupation {
-        Occupation { jour: NaiveDate::from_ymd_opt(2027, 3, jour).unwrap(), devis_id: id, numero: String::new(), client: String::new(), statut: "accepte".into(), espaces: esp, soiree: false, repetition: false }
+        Occupation { jour: NaiveDate::from_ymd_opt(2027, 3, jour).unwrap(), devis_id: id, numero: String::new(), client: String::new(), statut: "accepte".into(), espaces: esp, soiree: false, repetition: false, fin: NaiveDate::from_ymd_opt(2027, 3, jour).unwrap() }
     }
 
     #[test]
@@ -249,6 +261,23 @@ mod tests {
         assert!(!se_genent(&o(1, 1, vec![Espace::Salle]), &o(1, 2, vec![Espace::Foyer])));
         assert!(!se_genent(&o(1, 1, vec![Espace::Salle]), &o(2, 2, vec![Espace::Salle])));
         assert!(!se_genent(&o(1, 1, vec![Espace::Salle]), &o(1, 1, vec![Espace::Salle])));
+    }
+
+    #[test]
+    fn en_regle_avant_et_apres_la_location() {
+        let fin = NaiveDate::from_ymd_opt(2027, 3, 10).unwrap();
+        let avant = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+        let apres = NaiveDate::from_ymd_opt(2027, 3, 11).unwrap();
+        let s = Suivi { contrat: Some(true), acompte: Some(true), facture: None };
+        assert!(s.en_regle(fin, avant) && s.en_regle(fin, fin) && !s.en_regle(fin, apres));
+        let s = Suivi { contrat: Some(true), acompte: Some(true), facture: Some(false) };
+        assert!(s.en_regle(fin, avant) && !s.en_regle(fin, apres));
+        let s = Suivi { contrat: Some(true), acompte: Some(true), facture: Some(true) };
+        assert!(s.en_regle(fin, apres));
+        let s = Suivi { contrat: Some(false), acompte: Some(true), facture: Some(true) };
+        assert!(!s.en_regle(fin, avant) && !s.en_regle(fin, apres));
+        let s = Suivi { contrat: Some(true), acompte: Some(false), facture: None };
+        assert!(!s.en_regle(fin, avant));
     }
 
     #[test]
