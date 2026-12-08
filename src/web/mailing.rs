@@ -267,6 +267,13 @@ pub async fn groupe(State(etat): State<App>, c: Connecte, Query(f): Query<Filtre
                     }
                 }
                 div.carte {
+                    @let noms_res = crate::ressources::noms_disponibles(&d.ressources);
+                    @if !noms_res.is_empty() {
+                        p { strong { "Ressources" } " — dans la langue de chaque client" }
+                        @for n in &noms_res {
+                            label.case { input type="checkbox" name="ressource" value=(n); (n) " " span.gris { "(" (crate::ressources::langues(&d.ressources, n)) ")" } }
+                        }
+                    }
                     label { strong { "Pièces jointes" } " — fichiers de votre ordinateur, joints à chaque mail (toutes langues)"
                         input type="file" name="joint" multiple; }
                     p.aide { (mails::JOINTS_MAX / 1_048_576) " Mo au maximum en tout." }
@@ -292,6 +299,9 @@ pub async fn groupe(State(etat): State<App>, c: Connecte, Query(f): Query<Filtre
 pub struct FormGroupe {
     #[serde(default)]
     client: Vec<i64>,
+    /// ressources jointes (fiche technique…), dans la langue de chaque client
+    #[serde(default)]
+    ressource: Vec<String>,
     #[serde(default)]
     objet_fr: String,
     #[serde(default)]
@@ -386,7 +396,11 @@ pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, form: super::Fo
             let (objet, corps) = f.texte(code);
             let v = valeurs_generales(&d, &r, code);
             let b = Brouillon { a: vec![de.clone()], cc: vec![], objet: mails::remplace(&objet, &v), corps: mails::remplace(&corps, &v) };
-            let m = match mails::construit(de.clone(), &b, &pieces, None) {
+            let m = match crate::ressources::pieces(&d.ressources, &f.ressource, code).and_then(|mut res| {
+                let mut toutes = pieces.clone();
+                toutes.append(&mut res);
+                mails::construit(de.clone(), &b, &toutes, None)
+            }) {
                 Ok(m) => m,
                 Err(e) => {
                     etat.flash(&c.token, e, true);
@@ -404,7 +418,7 @@ pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, form: super::Fo
                 destinataires: format!("{} client(s) en copie cachée ({})", dest.len(), nom_langue(code)),
                 copie: String::new(),
                 objet: b.objet.clone(),
-                pieces: noms_pieces.clone(),
+                pieces: noms_avec_ressources(&noms_pieces, &f.ressource),
                 mode: "eml".into(),
                 par: par.clone(),
             };
@@ -450,6 +464,10 @@ pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, form: super::Fo
     Redirect::to("/mails").into_response()
 }
 
+fn noms_avec_ressources(fichiers: &str, ressources: &[String]) -> String {
+    fichiers.split(", ").filter(|s| !s.is_empty()).map(String::from).chain(ressources.iter().cloned()).collect::<Vec<_>>().join(", ")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn envoie_un_par_un(etat: &App, role: crate::comptes::Role, d: &Donnees, r: &Reglages, clients: &[Client], f: &FormGroupe, par: &str, pieces: &[mails::Piece]) {
     let noms_pieces = pieces.iter().map(|p| p.nom.clone()).collect::<Vec<_>>().join(", ");
@@ -477,7 +495,9 @@ fn envoie_un_par_un(etat: &App, role: crate::comptes::Role, d: &Donnees, r: &Reg
             let b = Brouillon { a, cc: vec![], objet: mails::remplace(&objet, &v), corps: mails::remplace(&corps, &v) };
             // copie à soi-même : une seule fois par langue
             let bcc = (r.copie && !copies.contains(&langue)).then(|| de.clone());
-            let m = mails::construit(de.clone(), &b, pieces, bcc.clone())?;
+            let mut toutes = pieces.to_vec();
+            toutes.extend(crate::ressources::pieces(&d.ressources, &f.ressource, langue)?);
+            let m = mails::construit(de.clone(), &b, &toutes, bcc.clone())?;
             mails::envoie(&smtp, &m)?;
             if bcc.is_some() {
                 copies.push(langue);
@@ -493,7 +513,7 @@ fn envoie_un_par_un(etat: &App, role: crate::comptes::Role, d: &Donnees, r: &Reg
                     destinataires: k.email.trim().to_string(),
                     copie: String::new(),
                     objet,
-                    pieces: noms_pieces.clone(),
+                    pieces: noms_avec_ressources(&noms_pieces, &f.ressource),
                     mode: "smtp".into(),
                     par: par.into(),
                 };

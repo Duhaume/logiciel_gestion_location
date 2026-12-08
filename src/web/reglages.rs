@@ -382,6 +382,7 @@ pub async fn parametres(State(etat): State<App>, c: Connecte) -> Response {
                 p.gris { "Documents créés rangés dans : " span.mono { (d.p("dossier_documents")) } }
             }
             (super::mails::carte_reglages(&d))
+            (carte_ressources(&d))
             div.carte #sauvegardes {
                 h3 { "Base de données — sauvegardes" }
                 p.gris { "Fichier : " span.mono { (metier::db_path().display()) } }
@@ -516,6 +517,100 @@ pub async fn sauvegarde(State(etat): State<App>, c: Connecte) -> Response {
             rep
         }
         Err(e) => resultat(&etat, &c, Err(e), "/parametres"),
+    }
+}
+
+/// Carte « Ressources pour les mails » : fichiers à joindre (fiche technique par langue, to-do, plan de salle…).
+fn carte_ressources(d: &Donnees) -> maud::Markup {
+    let rs = &d.ressources;
+    let mut noms: Vec<&str> = vec![];
+    for r in rs {
+        if !noms.contains(&r.nom.as_str()) {
+            noms.push(&r.nom);
+        }
+    }
+    let langue = |l: &str| match l {
+        "fr" => "Français",
+        "de" => "Deutsch",
+        "en" => "English",
+        _ => "Toutes langues",
+    };
+    html! {
+        div.carte #ressources {
+            h3 { "Ressources pour les mails" }
+            p.gris { "Fichiers prêts à joindre aux mails (fiche technique, to-do list, plan de salle…). Une ressource peut avoir une version par langue : la version dans la langue du client est envoyée." }
+            table.liste {
+                thead { tr { th { "Ressource" } th { "Langue" } th { "Fichier" } th {} } }
+                tbody {
+                    @for r in rs {
+                        tr {
+                            td { strong { (r.nom) } }
+                            td { (langue(&r.langue)) }
+                            td {
+                                @if r.a_fichier() {
+                                    a href={ "/parametres/ressources/" (r.id) } target="_blank" { (r.nom_fichier) }
+                                } @else { span.gris { "pas encore de fichier" } }
+                            }
+                            td.actions-ligne {
+                                form method="post" action="/parametres/ressources" enctype="multipart/form-data" {
+                                    input type="hidden" name="nom" value=(r.nom);
+                                    input type="hidden" name="langue" value=(r.langue);
+                                    input type="file" name="fichier" required onchange="this.form.submit()" title="Choisir le fichier";
+                                }
+                                (bouton_post(&format!("/parametres/ressources/{}/supprimer", r.id), "✕", "petit", Some("Supprimer cette ressource et son fichier ?")))
+                            }
+                        }
+                    }
+                }
+            }
+            h4 { "Ajouter une ressource ou une langue" }
+            form.barre method="post" action="/parametres/ressources" enctype="multipart/form-data" {
+                input name="nom" list="noms-ressources" placeholder="Nom (ex. Règlement intérieur)" required style="min-width:16em";
+                datalist #noms-ressources { @for n in &noms { option value=(n) {} } }
+                select name="langue" {
+                    option value="" { "Toutes langues" }
+                    option value="fr" { "Français" }
+                    option value="de" { "Deutsch" }
+                    option value="en" { "English" }
+                }
+                input type="file" name="fichier" required;
+                button.principal type="submit" { "Ajouter" }
+            }
+            p.aide { "Même nom + même langue : le fichier est remplacé. " (crate::mails::JOINTS_MAX / 1_048_576) " Mo au maximum par fichier." }
+        }
+    }
+}
+
+pub async fn enregistre_ressource(State(etat): State<App>, c: Connecte, m: Multipart) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    let r = async {
+        let (champs, f) = lit_envoi(m).await?;
+        let (nom_fichier, octets) = f.ok_or("Choisissez un fichier.")?;
+        let nom = champs.get("nom").cloned().unwrap_or_default();
+        let langue = champs.get("langue").cloned().unwrap_or_default();
+        etat.db(Some(c.role()), |db| crate::ressources::enregistre(db, &nom, &langue, &nom_fichier, &octets))?;
+        Ok(format!("Ressource « {} » enregistrée.", nom.trim()))
+    }
+    .await;
+    resultat(&etat, &c, r, "/parametres#ressources")
+}
+
+pub async fn supprime_ressource(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    let r = etat.db(Some(c.role()), |db| crate::ressources::supprime(db, id)).map(|_| "Ressource supprimée.".to_string());
+    resultat(&etat, &c, r, "/parametres#ressources")
+}
+
+/// Ouvre le fichier d'une ressource (dans le navigateur quand c'est possible).
+pub async fn voir_ressource(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {
+    let rs = etat.db(Some(c.role()), |db| crate::ressources::liste(db)).unwrap_or_default();
+    match rs.into_iter().find(|r| r.id == id && r.a_fichier()) {
+        Some(r) => super::fichier_mode(std::path::Path::new(&r.chemin), crate::mails::type_mime(&r.nom_fichier), true),
+        None => super::non_trouve(&etat, &c, "parametres"),
     }
 }
 

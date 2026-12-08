@@ -14,6 +14,7 @@ mod mails;
 mod metier;
 mod pdf;
 mod pricing;
+mod ressources;
 mod sauvegardes;
 mod web;
 

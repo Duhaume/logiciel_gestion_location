@@ -301,3 +301,6 @@ div.calendrier .num span:last-child { margin-left: auto; }
 .special.ferie { background: #f6d9b3; color: #7a4a10; }
 .special.fermeture { background: #ddd8d3; color: #4d4640; }
 .legende-jours { display: flex; gap: 6px; }
+#ressources td.actions-ligne { display: flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: nowrap; }
+#ressources td.actions-ligne form { display: inline-flex; margin: 0; }
+#ressources td.actions-ligne input[type=file] { max-width: 15em; font-size: 12px; padding: 3px; }

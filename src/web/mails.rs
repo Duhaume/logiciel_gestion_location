@@ -108,6 +108,16 @@ fn ecran_mail(etat: &App, c: &Connecte, d: &Donnees, x: &Devis, modeles: &[Model
                     label.case { input type="checkbox" name="piece" value=(code) checked[s.pieces.contains(code)]; (libelle) }
                 }
                 p.aide { "Les PDF sont créés ou refaits au moment de l'envoi (un Word modifié est pris en compte)." }
+                @let noms_res = crate::ressources::noms_disponibles(&d.ressources);
+                @if !noms_res.is_empty() {
+                    h4 { "Ressources" }
+                    @for n in &noms_res {
+                        @let code = format!("res:{n}");
+                        label.case { input type="checkbox" name="piece" value=(code) checked[s.pieces.contains(&code)];
+                            (n) " " span.gris { "(" (crate::ressources::langues(&d.ressources, n)) ")" } }
+                    }
+                    p.aide { "La version dans la langue du mail (" (s.langue.to_uppercase()) ") est jointe ; à défaut, celle pour toutes les langues ou en français. Fichiers réglés dans Paramètres → Ressources pour les mails." }
+                }
                 label { "Ajouter des fichiers de votre ordinateur (plan de salle, fiche technique, règlement…)"
                     input type="file" name="joint" multiple; }
                 p.aide { "Plusieurs fichiers possibles (Ctrl ou Cmd pour en choisir plusieurs) ; " (mails::JOINTS_MAX / 1_048_576) " Mo au maximum en tout." }
@@ -247,11 +257,14 @@ pub async fn envoie(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, f
     let smtp = f.action == "envoyer";
 
     // pièces, message et envoi : hors du moteur async (LibreOffice, serveur de mail)
-    let (a, cc, objet, corps, choix, x2) = (f.a.clone(), f.cc.clone(), f.objet.clone(), f.corps.clone(), f.piece.clone(), x.clone());
+    let (a, cc, objet, corps, choix, x2, langue) = (f.a.clone(), f.cc.clone(), f.objet.clone(), f.corps.clone(), f.piece.clone(), x.clone(), f.langue.clone());
     let travail = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, Vec<String>), String> {
         let de = r.expediteur()?;
         let b = Brouillon { a: mails::adresses(&a)?, cc: mails::adresses(&cc)?, objet, corps };
-        let mut pieces = mails::prepare_pieces(&d, &x2, &choix)?;
+        let (res, docs): (Vec<String>, Vec<String>) = choix.into_iter().partition(|c| c.starts_with("res:"));
+        let res: Vec<String> = res.into_iter().map(|c| c["res:".len()..].to_string()).collect();
+        let mut pieces = mails::prepare_pieces(&d, &x2, &docs)?;
+        pieces.extend(crate::ressources::pieces(&d.ressources, &res, mails::langue_valide(&langue))?);
         let ajoutees = mails::pieces_ajoutees(joints, &pieces)?;
         pieces.extend(ajoutees);
         let noms: Vec<String> = pieces.iter().map(|p| p.nom.clone()).collect();

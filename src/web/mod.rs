@@ -166,6 +166,9 @@ pub fn routes(etat: App) -> Router {
         .route("/parametres/sauvegardes/fichier", get(reglages::telecharge_sauvegarde))
         .route("/parametres/sauvegardes/restaurer", post(reglages::restaure_serveur))
         .route("/parametres/restaurer", post(reglages::restaure_envoi))
+        .route("/parametres/ressources", post(reglages::enregistre_ressource))
+        .route("/parametres/ressources/{id}", get(reglages::voir_ressource))
+        .route("/parametres/ressources/{id}/supprimer", post(reglages::supprime_ressource))
         .route("/parametres/import", post(reglages::importe))
         .route("/parametres/historique", post(reglages::historique))
         .route("/devis/{id}/mail", get(mails::redige).post(mails::envoie))
@@ -1398,6 +1401,32 @@ mod tests_mails {
         assert!(!eml.contains("Users"));
         let j = etat.db(None, |db| db.envois(Some(y)).unwrap()[0].pieces.clone());
         assert!(j.contains("Plan de salle.pdf") && j.contains(".docx"), "{j}");
+
+        // ressources : fiche technique FR et DE, la version DE part avec un mail en allemand
+        let envoi_fichier = |nom: &str, langue: &str, fichier: &str, contenu: &[u8]| {
+            let mut corps = Vec::new();
+            for (k, v) in [("nom", nom), ("langue", langue)] {
+                corps.extend(format!("--{bd}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+            }
+            corps.extend(format!("--{bd}\r\nContent-Disposition: form-data; name=\"fichier\"; filename=\"{fichier}\"\r\nContent-Type: application/pdf\r\n\r\n").as_bytes());
+            corps.extend(contenu);
+            corps.extend(format!("\r\n--{bd}--\r\n").as_bytes());
+            Request::post("/parametres/ressources").header("cookie", &admin).header("content-type", format!("multipart/form-data; boundary={bd}")).body(Body::from(corps)).unwrap()
+        };
+        r.clone().oneshot(envoi_fichier("Fiche technique", "fr", "Fiche technique FR.pdf", b"%PDF fr")).await.unwrap();
+        r.clone().oneshot(envoi_fichier("Fiche technique", "de", "Technisches Datenblatt.pdf", b"%PDF de")).await.unwrap();
+        let rs = etat.db(None, |db| crate::ressources::liste(db).unwrap());
+        assert!(rs.iter().any(|x| x.nom == "Sitzplan") && rs.iter().any(|x| x.nom == "To-do list"), "emplacements proposés");
+        assert_eq!(rs.iter().filter(|x| x.a_fichier()).count(), 2);
+        let corps = format!("modele=4&langue=de&a=client%40exemple.org&objet=X&corps=Y&piece=res%3AFiche+technique&action=eml");
+        let req = Request::post(format!("/devis/{y}/mail")).header("cookie", &admin).header("content-type", "application/x-www-form-urlencoded").body(Body::from(corps)).unwrap();
+        let eml = texte(r.clone().oneshot(req).await.unwrap()).await;
+        assert!(eml.contains("Technisches Datenblatt.pdf") && !eml.contains("Fiche technique FR.pdf"), "{eml}");
+        let (_, _, page) = {
+            let rep = r.clone().oneshot(Request::get(format!("/devis/{y}/mail")).header("cookie", &admin).body(Body::empty()).unwrap()).await.unwrap();
+            (0, 0, texte(rep).await)
+        };
+        assert!(page.contains("res:Fiche technique") && page.contains("FR · DE") && !page.contains("res:Sitzplan"));
 
         // erreur : adresse invalide, le formulaire revient avec le message
         let req = Request::post(format!("/devis/{y}/mail")).header("cookie", &admin).header("content-type", "application/x-www-form-urlencoded").body(Body::from("modele=4&a=pas-une-adresse&objet=X&corps=Y&action=eml")).unwrap();

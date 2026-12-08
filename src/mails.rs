@@ -393,6 +393,7 @@ pub fn valeurs_client(d: &Donnees, c: &crate::db::Client, r: &Reglages) -> BTree
 
 // ------------------------------------------------------------------ pièces jointes
 
+#[derive(Clone)]
 pub struct Piece {
     pub nom: String,
     pub octets: Vec<u8>,
