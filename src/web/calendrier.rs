@@ -2,7 +2,7 @@
 
 use super::reglages::resultat;
 use super::{bouton_post, page, titre, App, Connecte};
-use crate::calendrier::{self as cal, Occupation};
+use crate::calendrier as cal;
 use crate::comptes::Role;
 use crate::metier::Donnees;
 use axum::extract::{Query, State};
@@ -46,8 +46,9 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
     let fin_mois = decale(m, 1) - Duration::days(1);
     let fin = fin_mois + Duration::days(6 - fin_mois.weekday().num_days_from_monday() as i64);
     let occ = cal::occupations(&d, debut, fin);
-    let jour = |j: NaiveDate| -> Vec<&Occupation> { occ.iter().filter(|o| o.jour == j).collect() };
-    let conflit = |o: &Occupation| occ.iter().any(|p| cal::se_genent(o, p));
+    let periodes = cal::periodes(&occ);
+    // une période est en conflit si l'un de ses jours l'est
+    let conflit = |p: &cal::Periode| occ.iter().filter(|o| o.devis_id == p.occ.devis_id && o.repetition == p.occ.repetition && o.jour >= p.debut && o.jour <= p.fin).any(|o| occ.iter().any(|q| cal::se_genent(o, q)));
     let suivis: std::collections::HashMap<i64, cal::Suivi> = occ.iter().map(|o| (o.devis_id, cal::suivi(&d, o.devis_id))).collect();
     let nb_mois = occ.iter().filter(|o| o.jour.month() == m.month()).map(|o| o.devis_id).collect::<std::collections::BTreeSet<_>>().len();
     let jeton = d.p("calendrier_jeton");
@@ -70,33 +71,39 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                     span.occ.option { "Option (brouillon / envoyé)" } span.occ.ferme { "Accepté" } span.occ.ferme.complet title="Avant la location : contrat signé et acompte payé. Après : facture payée aussi." { "En règle" } span.occ.conflit.ferme { "Double réservation" }
                 }
             }
-            table.calendrier {
-                thead { tr { @for j in JOURS { th { (j) } } } }
-                tbody {
-                    @for s in 0..semaines {
-                        tr {
-                            @for k in 0..7 {
-                                @let j = debut + Duration::days(s * 7 + k);
-                                @let hors = j.month() != m.month();
-                                td class={ @if hors { "hors " } @if j == d.today { "auj " } @if k >= 5 { "we" } } {
-                                    div.num { (j.day()) }
-                                    @for o in jour(j) {
-                                        @let su = suivis.get(&o.devis_id).copied().unwrap_or_default();
-                                        a class={ "occ " @if !o.ferme() { "option" } @else if su.en_regle(o.fin, d.today) { "ferme complet" } @else { "ferme" } @if conflit(o) { " conflit" } }
-                                            href={ "/devis/" (o.devis_id) }
-                                            title={ (o.numero) " — " (crate::metier::statut_devis(&o.statut).0) @if conflit(o) { " — double réservation !" } } {
-                                            @if conflit(o) { "⚠ " }
-                                            strong { (o.client) }
-                                            br;
-                                            small { (o.libelle_espaces()) }
-                                            @if su != cal::Suivi::default() {
-                                                span.suivi {
-                                                    (case("Contrat", su.contrat, "signé", "généré"))
-                                                    (case("Acompte", su.acompte, "payé", "à encaisser"))
-                                                    (case("Facture", su.facture, "payée", "à encaisser"))
-                                                }
-                                            }
-                                        }
+            div.calendrier {
+                div.entetes { @for j in JOURS { div { (j) } } }
+                @for s in 0..semaines {
+                    @let ws = debut + Duration::days(s * 7);
+                    @let (segs, voies) = segments(&periodes, ws);
+                    div.semaine style={ "grid-template-rows: 24px repeat(" (voies) ", auto) minmax(14px, 1fr)" } {
+                        @for k in 0..7 {
+                            @let j = ws + Duration::days(k);
+                            div class={ "jour " @if j.month() != m.month() { "hors " } @if j == d.today { "auj " } @if k >= 5 { "we" } }
+                                style={ "grid-column:" (k + 1) ";grid-row:1 / span " (voies + 2) } {
+                                div.num { (j.day()) }
+                            }
+                        }
+                        @for sg in &segs {
+                            @let o = &sg.periode.occ;
+                            @let su = suivis.get(&o.devis_id).copied().unwrap_or_default();
+                            @let cf = conflit(&sg.periode);
+                            a class={ "occ " @if !o.ferme() { "option" } @else if su.en_regle(o.fin, d.today) { "ferme complet" } @else { "ferme" } @if cf { " conflit" } @if sg.avant { " suite-avant" } @if sg.apres { " suite-apres" } @if sg.debut.month() != m.month() && sg.fin.month() != m.month() { " hors" } }
+                                style={ "grid-column:" (sg.col + 1) " / span " (sg.span) ";grid-row:" (sg.voie + 2) }
+                                href={ "/devis/" (o.devis_id) }
+                                title={ (o.numero) " — " (crate::metier::statut_devis(&o.statut).0)
+                                    @if sg.periode.debut != sg.periode.fin { " — du " (sg.periode.debut.format("%d/%m")) " au " (sg.periode.fin.format("%d/%m")) }
+                                    @if cf { " — double réservation !" } } {
+                                @if cf { "⚠ " }
+                                strong { (o.client) }
+                                " "
+                                small { (o.libelle_espaces())
+                                    @if sg.periode.debut != sg.periode.fin { " · " (sg.periode.debut.format("%d/%m")) " → " (sg.periode.fin.format("%d/%m")) } }
+                                @if su != cal::Suivi::default() {
+                                    span.suivi {
+                                        (case("Contrat", su.contrat, "signé", "généré"))
+                                        (case("Acompte", su.acompte, "payé", "à encaisser"))
+                                        (case("Facture", su.facture, "payée", "à encaisser"))
                                     }
                                 }
                             }
@@ -129,6 +136,48 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
         },
     )
     .into_response()
+}
+
+/// Morceau d'une période dans une semaine : colonnes (0 = lundi), voie (ligne) et suites.
+struct Segment<'a> {
+    periode: &'a cal::Periode,
+    debut: NaiveDate,
+    fin: NaiveDate,
+    col: i64,
+    span: i64,
+    voie: usize,
+    avant: bool,
+    apres: bool,
+}
+
+/// Coupe les périodes à la semaine qui commence le lundi `ws` et les range sur des voies sans chevauchement.
+fn segments(periodes: &[cal::Periode], ws: NaiveDate) -> (Vec<Segment<'_>>, usize) {
+    let we = ws + Duration::days(6);
+    let mut segs: Vec<Segment> = periodes
+        .iter()
+        .filter(|p| p.debut <= we && p.fin >= ws)
+        .map(|p| {
+            let debut = p.debut.max(ws);
+            let fin = p.fin.min(we);
+            Segment { periode: p, debut, fin, col: (debut - ws).num_days(), span: (fin - debut).num_days() + 1, voie: 0, avant: p.debut < ws, apres: p.fin > we }
+        })
+        .collect();
+    segs.sort_by(|a, b| a.col.cmp(&b.col).then(b.span.cmp(&a.span)));
+    // fin occupée (colonne) de chaque voie
+    let mut voies: Vec<i64> = vec![];
+    for sg in segs.iter_mut() {
+        match voies.iter().position(|&f| f < sg.col) {
+            Some(i) => {
+                sg.voie = i;
+                voies[i] = sg.col + sg.span - 1;
+            }
+            None => {
+                sg.voie = voies.len();
+                voies.push(sg.col + sg.span - 1);
+            }
+        }
+    }
+    (segs, voies.len())
 }
 
 /// Case d'avancement : rien si pas encore fait, ☐ si fait, ☑ si finalisé.

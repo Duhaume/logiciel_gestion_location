@@ -134,6 +134,31 @@ pub fn occupations(d: &Donnees, du: NaiveDate, au: NaiveDate) -> Vec<Occupation>
     v
 }
 
+/// Suite de jours consécutifs d'un même devis (location de plusieurs jours d'affilée) :
+/// un seul événement dans le calendrier.
+#[derive(Clone, Debug)]
+pub struct Periode {
+    /// première occupation de la suite (client, espaces, statut…)
+    pub occ: Occupation,
+    pub debut: NaiveDate,
+    pub fin: NaiveDate,
+}
+
+/// Regroupe les jours consécutifs d'un même devis (même nature : location ou répétition, soirée ou non).
+pub fn periodes(occ: &[Occupation]) -> Vec<Periode> {
+    let mut v: Vec<&Occupation> = occ.iter().collect();
+    v.sort_by(|a, b| (a.devis_id, a.repetition, a.soiree, a.jour).cmp(&(b.devis_id, b.repetition, b.soiree, b.jour)));
+    let mut out: Vec<Periode> = vec![];
+    for o in v {
+        match out.last_mut() {
+            Some(p) if p.occ.devis_id == o.devis_id && p.occ.repetition == o.repetition && p.occ.soiree == o.soiree && p.fin.succ_opt() == Some(o.jour) => p.fin = o.jour,
+            _ => out.push(Periode { occ: o.clone(), debut: o.jour, fin: o.jour }),
+        }
+    }
+    out.sort_by(|a, b| a.debut.cmp(&b.debut).then(b.fin.cmp(&a.fin)).then(a.occ.client.cmp(&b.occ.client)));
+    out
+}
+
 /// Deux occupations se gênent : même jour, un espace en commun.
 /// (Une location à la journée occupe aussi la soirée ; deux soirées se gênent.)
 pub fn se_genent(a: &Occupation, b: &Occupation) -> bool {
@@ -209,34 +234,43 @@ pub fn ics(d: &Donnees, nom: &str, lien_devis: impl Fn(i64) -> String) -> String
     ];
     for x in d.devis.iter().filter(|x| actif(x)) {
         let motif = d.motif_fr(x.motif_code);
-        for o in occupations_devis(d, x) {
+        for p in periodes(&occupations_devis(d, x)) {
+            let o = &p.occ;
             let mut titre = format!("{} — {}", o.client, o.libelle_espaces());
             if !o.ferme() {
                 titre = format!("(option) {titre}");
             }
-            lignes.push("BEGIN:VEVENT".into());
-            lignes.push(format!("UID:devis-{}-{}{}@gestion-location", o.devis_id, o.jour.format("%Y%m%d"), if o.repetition { "-rep" } else { "" }));
-            lignes.push(format!("DTSTAMP:{maintenant}"));
-            if o.soiree && !o.repetition {
-                lignes.push(format!("DTSTART;TZID=Europe/Vienna:{}T160000", o.jour.format("%Y%m%d")));
-                lignes.push(format!("DTEND;TZID=Europe/Vienna:{}T235900", o.jour.format("%Y%m%d")));
-            } else {
-                lignes.push(format!("DTSTART;VALUE=DATE:{}", o.jour.format("%Y%m%d")));
-                lignes.push(format!("DTEND;VALUE=DATE:{}", (o.jour + chrono::Duration::days(1)).format("%Y%m%d")));
-                lignes.push("TRANSP:TRANSPARENT".into());
-            }
-            lignes.push(format!("SUMMARY:{}", echappe(&titre)));
             let mut desc = format!("Devis {} ({})", o.numero, crate::metier::statut_devis(&o.statut).0);
             if !motif.is_empty() {
                 desc.push_str(&format!("\n{motif}"));
             }
-            lignes.push(format!("DESCRIPTION:{}", echappe(&desc)));
-            lignes.push(format!("STATUS:{}", if o.ferme() { "CONFIRMED" } else { "TENTATIVE" }));
             let url = lien_devis(o.devis_id);
-            if !url.is_empty() {
-                lignes.push(format!("URL:{url}"));
+            // soirées : un événement par soir (16 h – minuit) ; sinon un seul événement « journée entière » pour la suite de jours
+            let tranches: Vec<(NaiveDate, NaiveDate)> = if o.soiree && !o.repetition {
+                p.debut.iter_days().take_while(|j| *j <= p.fin).map(|j| (j, j)).collect()
+            } else {
+                vec![(p.debut, p.fin)]
+            };
+            for (du, au) in tranches {
+                lignes.push("BEGIN:VEVENT".into());
+                lignes.push(format!("UID:devis-{}-{}{}@gestion-location", o.devis_id, du.format("%Y%m%d"), if o.repetition { "-rep" } else { "" }));
+                lignes.push(format!("DTSTAMP:{maintenant}"));
+                if o.soiree && !o.repetition {
+                    lignes.push(format!("DTSTART;TZID=Europe/Vienna:{}T160000", du.format("%Y%m%d")));
+                    lignes.push(format!("DTEND;TZID=Europe/Vienna:{}T235900", du.format("%Y%m%d")));
+                } else {
+                    lignes.push(format!("DTSTART;VALUE=DATE:{}", du.format("%Y%m%d")));
+                    lignes.push(format!("DTEND;VALUE=DATE:{}", (au + chrono::Duration::days(1)).format("%Y%m%d")));
+                    lignes.push("TRANSP:TRANSPARENT".into());
+                }
+                lignes.push(format!("SUMMARY:{}", echappe(&titre)));
+                lignes.push(format!("DESCRIPTION:{}", echappe(&desc)));
+                lignes.push(format!("STATUS:{}", if o.ferme() { "CONFIRMED" } else { "TENTATIVE" }));
+                if !url.is_empty() {
+                    lignes.push(format!("URL:{url}"));
+                }
+                lignes.push("END:VEVENT".into());
             }
-            lignes.push("END:VEVENT".into());
         }
     }
     lignes.push("END:VCALENDAR".into());
@@ -278,6 +312,19 @@ mod tests {
         assert!(!s.en_regle(fin, avant) && !s.en_regle(fin, apres));
         let s = Suivi { contrat: Some(true), acompte: Some(false), facture: None };
         assert!(!s.en_regle(fin, avant));
+    }
+
+    #[test]
+    fn jours_consecutifs_regroupes() {
+        let mut v = vec![o(1, 1, vec![Espace::Salle]), o(2, 1, vec![Espace::Salle]), o(3, 1, vec![Espace::Salle]), o(5, 1, vec![Espace::Salle]), o(2, 2, vec![Espace::Foyer])];
+        v[3].repetition = false;
+        let mut r = o(4, 1, vec![Espace::Salle]);
+        r.repetition = true;
+        v.push(r);
+        let p = periodes(&v);
+        let d = |j| NaiveDate::from_ymd_opt(2027, 3, j).unwrap();
+        let resume: Vec<(i64, NaiveDate, NaiveDate, bool)> = p.iter().map(|p| (p.occ.devis_id, p.debut, p.fin, p.occ.repetition)).collect();
+        assert_eq!(resume, vec![(1, d(1), d(3), false), (2, d(2), d(2), false), (1, d(4), d(4), true), (1, d(5), d(5), false)]);
     }
 
     #[test]
