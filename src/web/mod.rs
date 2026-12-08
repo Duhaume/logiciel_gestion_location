@@ -461,6 +461,52 @@ pub async fn lit_envoi(mut m: axum::extract::Multipart) -> Result<(HashMap<Strin
     Ok((champs, fichier))
 }
 
+/// Fichier joint envoyé avec un formulaire.
+pub struct Joint {
+    pub nom: String,
+    pub octets: Vec<u8>,
+}
+
+/// Formulaire (champs répétables comme `axum_extra::Form`) accompagné de fichiers joints.
+/// Accepte un envoi multipart/form-data (avec fichiers) ou un formulaire ordinaire (sans fichiers).
+pub struct FormJoints<T> {
+    pub champs: T,
+    pub fichiers: Vec<Joint>,
+}
+
+impl<T: serde::de::DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<S> for FormJoints<T> {
+    type Rejection = Response;
+
+    async fn from_request(req: axum::extract::Request, etat: &S) -> Result<Self, Self::Rejection> {
+        let refuse = |m: String| (StatusCode::BAD_REQUEST, m).into_response();
+        let multipart = req.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(|v| v.starts_with("multipart/form-data")).unwrap_or(false);
+        if !multipart {
+            let axum_extra::extract::Form(champs) = axum_extra::extract::Form::<T>::from_request(req, etat).await.map_err(|e| e.into_response())?;
+            return Ok(FormJoints { champs, fichiers: vec![] });
+        }
+        let mut m = axum::extract::Multipart::from_request(req, etat).await.map_err(|e| e.into_response())?;
+        let mut paires: Vec<(String, String)> = vec![];
+        let mut fichiers = vec![];
+        while let Some(f) = m.next_field().await.map_err(|e| refuse(format!("Envoi interrompu : {e}")))? {
+            let nom = f.name().unwrap_or("").to_string();
+            match f.file_name().map(|s| s.to_string()) {
+                Some(nf) => {
+                    let octets = f.bytes().await.map_err(|e| refuse(format!("Envoi interrompu : {e}")))?;
+                    if !nf.is_empty() && !octets.is_empty() {
+                        // le navigateur peut envoyer un chemin : on ne garde que le nom
+                        let nf = nf.rsplit(['/', '\\']).next().unwrap_or(&nf).to_string();
+                        fichiers.push(Joint { nom: nf, octets: octets.to_vec() });
+                    }
+                }
+                None => paires.push((nom, f.text().await.unwrap_or_default())),
+            }
+        }
+        let corps = serde_html_form::to_string(&paires).map_err(|e| refuse(e.to_string()))?;
+        let champs = serde_html_form::from_str::<T>(&corps).map_err(|e| refuse(format!("Formulaire invalide : {e}")))?;
+        Ok(FormJoints { champs, fichiers })
+    }
+}
+
 /// Téléchargement d'un fichier créé (PDF…).
 pub fn fichier(chemin: &std::path::Path, type_mime: &'static str) -> Response {
     fichier_mode(chemin, type_mime, false)
@@ -1222,6 +1268,26 @@ mod tests_mails {
         assert!(eml.starts_with("X-Unsent: 1\r\n") && eml.contains("Cc: autre@exemple.org"));
         assert!(eml.contains(&format!("filename=\"Facture {}.pdf\"", f.numero)));
         assert_eq!(etat.db(None, |db| db.envois(Some(y)).unwrap()[0].mode.clone()), "eml");
+
+        // multipart : pièces cochées + fichiers ajoutés depuis l'ordinateur
+        let bd = "----bord";
+        let mut corps = Vec::new();
+        for (k, v) in [("modele", "4".to_string()), ("a", "client@exemple.org".into()), ("objet", "Plan".into()), ("corps", "Bonjour".into()), ("piece", format!("facture:{}", f.id)), ("action", "eml".into())] {
+            corps.extend(format!("--{bd}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+        }
+        for (nom, contenu) in [("Plan de salle.pdf", &b"%PDF-1.4 plan"[..]), ("C:\\Users\\x\\règlement.docx", &b"PK docx"[..])] {
+            corps.extend(format!("--{bd}\r\nContent-Disposition: form-data; name=\"joint\"; filename=\"{nom}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+            corps.extend(contenu);
+            corps.extend(b"\r\n");
+        }
+        corps.extend(format!("--{bd}--\r\n").as_bytes());
+        let req = Request::post(format!("/devis/{y}/mail")).header("cookie", &admin).header("content-type", format!("multipart/form-data; boundary={bd}")).body(Body::from(corps)).unwrap();
+        let eml = texte(r.clone().oneshot(req).await.unwrap()).await;
+        assert!(eml.contains(&format!("filename=\"Facture {}.pdf\"", f.numero)), "{eml}");
+        assert!(eml.contains("Plan de salle.pdf") && eml.contains("application/vnd.openxmlformats-officedocument.wordprocessingml.document"), "{eml}");
+        assert!(!eml.contains("Users"));
+        let j = etat.db(None, |db| db.envois(Some(y)).unwrap()[0].pieces.clone());
+        assert!(j.contains("Plan de salle.pdf") && j.contains(".docx"), "{j}");
 
         // erreur : adresse invalide, le formulaire revient avec le message
         let req = Request::post(format!("/devis/{y}/mail")).header("cookie", &admin).header("content-type", "application/x-www-form-urlencoded").body(Body::from("modele=4&a=pas-une-adresse&objet=X&corps=Y&action=eml")).unwrap();

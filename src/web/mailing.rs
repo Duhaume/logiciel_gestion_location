@@ -237,7 +237,7 @@ pub async fn groupe(State(etat): State<App>, c: Connecte, Query(f): Query<Filtre
                 }
                 noscript { button type="submit" { "Filtrer" } }
             }
-            form #groupe method="post" action="/mails/groupe" {
+            form #groupe method="post" action="/mails/groupe" enctype="multipart/form-data" {
                 div.carte {
                     p.gris {
                         (liste.iter().filter(|k| !k.email.trim().is_empty()).count()) " client(s) avec email · "
@@ -265,6 +265,11 @@ pub async fn groupe(State(etat): State<App>, c: Connecte, Query(f): Query<Filtre
                         label { "Message" textarea name={ "corps_" (code) } rows="8" { (m.map(|m| m.corps.clone()).unwrap_or_default()) } }
                         @if code != "fr" { p.aide { "Laissé vide : ces clients reçoivent le message en français." } }
                     }
+                }
+                div.carte {
+                    label { strong { "Pièces jointes" } " — fichiers de votre ordinateur, joints à chaque mail (toutes langues)"
+                        input type="file" name="joint" multiple; }
+                    p.aide { (mails::JOINTS_MAX / 1_048_576) " Mo au maximum en tout." }
                 }
                 div.actions {
                     @if r.smtp.is_some() {
@@ -337,7 +342,8 @@ fn valeurs_generales(d: &Donnees, r: &Reglages, langue: &str) -> BTreeMap<String
     v
 }
 
-pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, axum_extra::extract::Form(f): axum_extra::extract::Form<FormGroupe>) -> Response {
+pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, form: super::FormJoints<FormGroupe>) -> Response {
+    let f = form.champs;
     if !c.peut_ecrire() {
         return super::erreur(&etat, &c, "mails", "Votre compte est en consultation seule : envoi impossible.");
     }
@@ -354,10 +360,18 @@ pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, axum_extra::ext
     } else {
         r.expediteur().err()
     };
-    if let Some(e) = erreur {
-        etat.flash(&c.token, e, true);
-        return Redirect::to("/mails/groupe").into_response();
-    }
+    let pieces = match erreur {
+        Some(e) => Err(e),
+        None => mails::pieces_ajoutees(form.fichiers, &[]),
+    };
+    let pieces = match pieces {
+        Ok(p) => p,
+        Err(e) => {
+            etat.flash(&c.token, e, true);
+            return Redirect::to("/mails/groupe").into_response();
+        }
+    };
+    let noms_pieces = pieces.iter().map(|p| p.nom.clone()).collect::<Vec<_>>().join(", ");
     let par = if c.user.nom.is_empty() { c.user.login.clone() } else { c.user.nom.clone() };
 
     if f.action != "envoyer" {
@@ -372,7 +386,7 @@ pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, axum_extra::ext
             let (objet, corps) = f.texte(code);
             let v = valeurs_generales(&d, &r, code);
             let b = Brouillon { a: vec![de.clone()], cc: vec![], objet: mails::remplace(&objet, &v), corps: mails::remplace(&corps, &v) };
-            let m = match mails::construit(de.clone(), &b, &[], None) {
+            let m = match mails::construit(de.clone(), &b, &pieces, None) {
                 Ok(m) => m,
                 Err(e) => {
                     etat.flash(&c.token, e, true);
@@ -390,7 +404,7 @@ pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, axum_extra::ext
                 destinataires: format!("{} client(s) en copie cachée ({})", dest.len(), nom_langue(code)),
                 copie: String::new(),
                 objet: b.objet.clone(),
-                pieces: String::new(),
+                pieces: noms_pieces.clone(),
                 mode: "eml".into(),
                 par: par.clone(),
             };
@@ -432,11 +446,13 @@ pub async fn envoie_groupe(State(etat): State<App>, c: Connecte, axum_extra::ext
         *g = Some(Lot { par: par.clone(), total: clients.len(), fait: 0, journal: vec![], arret: false, fini: false });
     }
     let (e2, role) = (etat.clone(), c.role());
-    tokio::task::spawn_blocking(move || envoie_un_par_un(&e2, role, &d, &r, &clients, &f, &par));
+    tokio::task::spawn_blocking(move || envoie_un_par_un(&e2, role, &d, &r, &clients, &f, &par, &pieces));
     Redirect::to("/mails").into_response()
 }
 
-fn envoie_un_par_un(etat: &App, role: crate::comptes::Role, d: &Donnees, r: &Reglages, clients: &[Client], f: &FormGroupe, par: &str) {
+#[allow(clippy::too_many_arguments)]
+fn envoie_un_par_un(etat: &App, role: crate::comptes::Role, d: &Donnees, r: &Reglages, clients: &[Client], f: &FormGroupe, par: &str, pieces: &[mails::Piece]) {
+    let noms_pieces = pieces.iter().map(|p| p.nom.clone()).collect::<Vec<_>>().join(", ");
     let note = |nom: &str, ok: bool, m: String| {
         if let Some(l) = etat.mailing.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             l.journal.push((String::new(), nom.into(), ok, m));
@@ -461,7 +477,7 @@ fn envoie_un_par_un(etat: &App, role: crate::comptes::Role, d: &Donnees, r: &Reg
             let b = Brouillon { a, cc: vec![], objet: mails::remplace(&objet, &v), corps: mails::remplace(&corps, &v) };
             // copie à soi-même : une seule fois par langue
             let bcc = (r.copie && !copies.contains(&langue)).then(|| de.clone());
-            let m = mails::construit(de.clone(), &b, &[], bcc.clone())?;
+            let m = mails::construit(de.clone(), &b, pieces, bcc.clone())?;
             mails::envoie(&smtp, &m)?;
             if bcc.is_some() {
                 copies.push(langue);
@@ -477,7 +493,7 @@ fn envoie_un_par_un(etat: &App, role: crate::comptes::Role, d: &Donnees, r: &Reg
                     destinataires: k.email.trim().to_string(),
                     copie: String::new(),
                     objet,
-                    pieces: String::new(),
+                    pieces: noms_pieces.clone(),
                     mode: "smtp".into(),
                     par: par.into(),
                 };

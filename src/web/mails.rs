@@ -90,7 +90,7 @@ fn ecran_mail(etat: &App, c: &Connecte, d: &Donnees, x: &Devis, modeles: &[Model
                 noscript { button type="submit" { "Choisir" } }
                 a.petit href="/mails#modeles" { "Modifier les modèles" }
             }
-            form.carte.mail method="post" action={ "/devis/" (x.id) "/mail" } {
+            form.carte.mail method="post" action={ "/devis/" (x.id) "/mail" } enctype="multipart/form-data" {
                 input type="hidden" name="modele" value=(s.modele);
                 input type="hidden" name="langue" value=(s.langue);
                 div.grille-form {
@@ -108,6 +108,9 @@ fn ecran_mail(etat: &App, c: &Connecte, d: &Donnees, x: &Devis, modeles: &[Model
                     label.case { input type="checkbox" name="piece" value=(code) checked[s.pieces.contains(code)]; (libelle) }
                 }
                 p.aide { "Les PDF sont créés ou refaits au moment de l'envoi (un Word modifié est pris en compte)." }
+                label { "Ajouter des fichiers de votre ordinateur (plan de salle, fiche technique, règlement…)"
+                    input type="file" name="joint" multiple; }
+                p.aide { "Plusieurs fichiers possibles (Ctrl ou Cmd pour en choisir plusieurs) ; " (mails::JOINTS_MAX / 1_048_576) " Mo au maximum en tout." }
                 div.actions {
                     @if r.smtp.is_some() {
                         button.principal type="submit" name="action" value="envoyer" disabled[r.adresse.is_empty()] { "✉ Envoyer" }
@@ -228,7 +231,9 @@ pub struct FormMail {
     action: String,
 }
 
-pub async fn envoie(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, axum_extra::extract::Form(f): axum_extra::extract::Form<FormMail>) -> Response {
+pub async fn envoie(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, form: super::FormJoints<FormMail>) -> Response {
+    let (f, joints) = (form.champs, form.fichiers);
+    let nb_joints = joints.len();
     if !c.peut_ecrire() {
         return super::erreur(&etat, &c, "devis", "Votre compte est en consultation seule : envoi impossible.");
     }
@@ -246,7 +251,9 @@ pub async fn envoie(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, a
     let travail = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, Vec<String>), String> {
         let de = r.expediteur()?;
         let b = Brouillon { a: mails::adresses(&a)?, cc: mails::adresses(&cc)?, objet, corps };
-        let pieces = mails::prepare_pieces(&d, &x2, &choix)?;
+        let mut pieces = mails::prepare_pieces(&d, &x2, &choix)?;
+        let ajoutees = mails::pieces_ajoutees(joints, &pieces)?;
+        pieces.extend(ajoutees);
         let noms: Vec<String> = pieces.iter().map(|p| p.nom.clone()).collect();
         if smtp {
             let s = r.smtp.as_ref().ok_or("Aucun serveur d'envoi réglé (Paramètres → Envoi des mails).")?;
@@ -312,6 +319,7 @@ pub async fn envoie(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, a
             let modeles = etat.db(None, |db| db.modeles_mail()).unwrap_or_default();
             let envois = etat.db(None, |db| db.envois(Some(id))).unwrap_or_default();
             let s = Saisie { langue: mails::langue_valide(&f.langue).to_string(), modele: f.modele, facture: None, a: f.a, cc: f.cc, objet: f.objet, corps: f.corps, pieces: f.piece };
+            let e = if nb_joints > 0 { format!("{e} — Les fichiers ajoutés depuis l'ordinateur sont à choisir de nouveau.") } else { e };
             ecran_mail(&etat, &c, &d, &x, &modeles, &s, &envois, Some(&e)).into_response()
         }
     }

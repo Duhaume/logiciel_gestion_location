@@ -400,6 +400,46 @@ pub struct Piece {
 }
 
 /// Pièce proposée dans le formulaire : (code, libellé). Codes : « devis », « contrat:ID », « facture:ID ».
+/// Type MIME d'un fichier joint, d'après son extension.
+pub fn type_mime(nom: &str) -> &'static str {
+    let ext = std::path::Path::new(nom).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "pdf" => "application/pdf",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "doc" => "application/msword",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xls" => "application/vnd.ms-excel",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "zip" => "application/zip",
+        "ics" => "text/calendar",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Taille totale maximale des pièces jointes (la plupart des serveurs refusent au-delà de 20 à 25 Mo).
+pub const JOINTS_MAX: usize = 20 * 1024 * 1024;
+
+/// Fichiers ajoutés depuis l'ordinateur → pièces jointes (taille totale contrôlée avec les autres pièces).
+pub fn pieces_ajoutees(fichiers: Vec<crate::web::Joint>, deja: &[Piece]) -> Res<Vec<Piece>> {
+    let v: Vec<Piece> = fichiers.into_iter().map(|f| Piece { mime: type_mime(&f.nom), nom: f.nom, octets: f.octets }).collect();
+    let total: usize = deja.iter().chain(v.iter()).map(|p| p.octets.len()).sum();
+    if total > JOINTS_MAX {
+        return Err(format!("Pièces jointes trop lourdes : {:.1} Mo au total (maximum {} Mo).", total as f64 / 1_048_576.0, JOINTS_MAX / 1_048_576));
+    }
+    Ok(v)
+}
+
 pub fn pieces_possibles(d: &Donnees, x: &Devis) -> Vec<(String, String)> {
     let mut v = vec![("devis".to_string(), format!("Devis {} (PDF)", x.numero))];
     for k in d.contrats.iter().filter(|k| k.devis_id == x.id) {

@@ -1001,6 +1001,7 @@ dependencies = [
  "quick-xml",
  "rusqlite",
  "serde",
+ "serde_html_form",
  "tokio",
  "tower",
  "ttf-parser",
