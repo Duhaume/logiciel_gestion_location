@@ -1389,7 +1389,7 @@ mod tests_mails {
         assert_eq!(rep.headers().get(header::CONTENT_TYPE).unwrap(), "message/rfc822");
         let eml = texte(rep).await;
         assert!(eml.starts_with("X-Unsent: 1\r\n") && eml.contains("Cc: autre@exemple.org"));
-        assert!(eml.contains(&format!("Facture {} {}.pdf", f.numero, f.genre)), "{eml}");
+        assert!(eml.contains(&format!("Facture {}.pdf", f.numero)), "{eml}");
         assert_eq!(etat.db(None, |db| db.envois(Some(y)).unwrap()[0].mode.clone()), "eml");
 
         // multipart : pièces cochées + fichiers ajoutés depuis l'ordinateur
@@ -1406,7 +1406,7 @@ mod tests_mails {
         corps.extend(format!("--{bd}--\r\n").as_bytes());
         let req = Request::post(format!("/devis/{y}/mail")).header("cookie", &admin).header("content-type", format!("multipart/form-data; boundary={bd}")).body(Body::from(corps)).unwrap();
         let eml = texte(r.clone().oneshot(req).await.unwrap()).await;
-        assert!(eml.contains(&format!("Facture {} {}.pdf", f.numero, f.genre)), "{eml}");
+        assert!(eml.contains(&format!("Facture {}.pdf", f.numero)), "{eml}");
         assert!(eml.contains("Plan de salle.pdf") && eml.contains("application/vnd.openxmlformats-officedocument.wordprocessingml.document"), "{eml}");
         assert!(!eml.contains("Users"));
         let j = etat.db(None, |db| db.envois(Some(y)).unwrap()[0].pieces.clone());

@@ -20,17 +20,12 @@ pub fn nombre(x: f64) -> String {
 }
 
 /// Dossier de rangement par année : Documents/<Factures|Contrats>/<année>/
-/// Nom de fichier d'une facture (sans extension) : « Facture <n° devis> acompte / solde ».
-/// Si une autre facture du même type existe déjà pour ce numéro (facture annulée puis refaite), son id est ajouté.
+/// Nom de fichier d'une facture (sans extension) : « Facture <n° facture> ».
+/// Si une facture annulée porte déjà ce numéro (facture refaite), l'id est ajouté pour ne pas l'écraser.
 pub fn nom_facture(d: &Donnees, f: &Facture) -> String {
-    let genre = match f.genre.as_str() {
-        "acompte" => " acompte",
-        "solde" => " solde",
-        _ => "",
-    };
     let doublon = d.factures.iter().any(|g| g.id != f.id && g.id < f.id && g.numero == f.numero && g.genre == f.genre);
     let suffixe = if doublon { format!(" ({})", f.id) } else { String::new() };
-    format!("Facture {}{genre}{suffixe}", f.numero)
+    format!("Facture {}{suffixe}", f.numero)
 }
 
 /// Dossier d'une location : « <documents>/<année>/<AAAA-MM-JJ> <Client> (<n° devis>) ».

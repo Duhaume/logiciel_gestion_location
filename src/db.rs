@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS devis_lignes (
 );
 CREATE TABLE IF NOT EXISTS factures (
     id            INTEGER PRIMARY KEY,
-    -- numéro du devis : l'acompte et le solde d'une location portent le même numéro
+    -- numéro du devis (+ « -A » acompte, « -S » solde) ; unicité : index factures_numero_genre
     numero        TEXT NOT NULL,
     devis_id      INTEGER NOT NULL REFERENCES devis(id),
     genre         TEXT NOT NULL CHECK (genre IN ('acompte','solde','totale')),
@@ -982,9 +982,15 @@ impl Db {
             .map_err(e)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(e)
     }
-    /// Numéro de facture = numéro du devis (acompte, solde et facture totale le partagent).
-    /// Seul cas particulier : une deuxième facture active du même type pour ce devis prend « -2 », « -3 »…
+    /// Numéro de facture tiré du numéro du devis : acompte « -A », solde « -S », facture totale = numéro du devis.
+    /// Une deuxième facture active du même type pour ce devis prend « -2 », « -3 »…
     pub fn numero_facture_devis(&self, devis: &str, genre: &str) -> String {
+        let base = match genre {
+            "acompte" => format!("{devis}-A"),
+            "solde" => format!("{devis}-S"),
+            _ => devis.to_string(),
+        };
+        let devis = base.as_str();
         let existe = |n: &str| {
             self.conn
                 .query_row("SELECT COUNT(*) FROM factures WHERE numero=?1 AND genre=?2 AND statut<>'annulee'", params![n, genre], |r| r.get::<_, i64>(0))
@@ -1306,8 +1312,8 @@ mod tests_numero_facture {
     #[test]
     fn numero_tire_du_devis() {
         let db = super::Db::memory().unwrap();
-        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "acompte"), "SMJB-1-46356-12");
-        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "solde"), "SMJB-1-46356-12");
+        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "acompte"), "SMJB-1-46356-12-A");
+        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "solde"), "SMJB-1-46356-12-S");
         assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "totale"), "SMJB-1-46356-12");
     }
 }
