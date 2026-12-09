@@ -202,7 +202,7 @@ pub fn theme(champ: &str) -> &'static str {
         "Asso" | "Associationent" | "Client_" | "Contact" | "Adresse" | "Adresse_" | "Adresse_Complete" | "Code_Postal" | "Ville" | "Ville_" | "Pays" | "Email" | "Telephone" => "Client",
         "Lieu" | "Platz" | "Soiree" | "Soiree_DE" | "Formule" | "Formule_DE" | "Motif" | "Motif_Allemand" | "Motif1" | "Tapis" | "Tapis_De_Danse_" | "Technique_" => "Location",
         "Prix" | "Acompte" | "Reste_a_payer" | "Reste_à_payer" | "Montant_Facture" => "Montants",
-        "Nb_Devis" | "Devis_N" | "Etablissement" | "Ville_Etablissement" | "Numero_Facture" | "Signature" => "Devis et établissement",
+        "Nb_Devis" | "Devis_N" | "Etablissement" | "Ville_Etablissement" | "Numero_Facture" | "Signature" | "Titulaire" | "Banque" | "IBAN" | "BIC" | "Mention_TVA" => "Devis et établissement",
         c if c.starts_with("Date") || c.starts_with("Validite") || c.starts_with("Echeance") || c.starts_with("Convention_") || c.starts_with("Repetition") || c.starts_with("Répétition") || c == "Today" || c == "J1__1Mois" || c == "Exercice" => "Dates",
         _ => "Autres",
     }

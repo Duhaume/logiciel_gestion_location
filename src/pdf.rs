@@ -26,6 +26,8 @@ pub struct Entete {
     pub iban: String,
     pub bic: String,
     pub banque: String,
+    /// Titulaire du compte bancaire.
+    pub titulaire: String,
     pub ville: String,
     /// Mise en page (Paramètres → Mise en page des documents).
     pub trame: Trame,
@@ -551,6 +553,9 @@ pub fn facture_pdf(
         .replace("{numero}", &f.numero)
         .replace("{montant}", &pricing::euros(f.montant))];
     if t.banque {
+        if !e.titulaire.is_empty() {
+            pay.push(format!("Titulaire / Kontoinhaber : {}", e.titulaire));
+        }
         if !e.banque.is_empty() {
             pay.push(format!("Banque / Bank : {}", e.banque));
         }
@@ -985,6 +990,7 @@ mod tests {
             iban: "AT00 0000 0000 0000 0000".into(),
             bic: "XXXXATWW".into(),
             banque: "Banque Exemple".into(),
+            titulaire: String::new(),
             ville: "Vienne".into(),
             trame: Trame::default(),
         };

@@ -28,6 +28,7 @@ pub const PARAM_DEFAUTS: &[(&str, &str)] = &[
     ("iban", ""),
     ("bic", ""),
     ("banque", ""),
+    ("titulaire", ""),
     ("prix_tapis", "200"),
     ("surtaxe_unite", "100"),
     ("remise_unite", "100"),
@@ -261,6 +262,7 @@ impl Donnees {
             iban: self.p("iban"),
             bic: self.p("bic"),
             banque: self.p("banque"),
+            titulaire: self.p("titulaire"),
             ville: self.p("ville"),
             trame: crate::pdf::Trame::depuis(|k| self.params.get(k).cloned()),
         }

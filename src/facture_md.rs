@@ -19,6 +19,7 @@ pub const MODELE_DEFAUT: &str = r#"**Devis / Angebot :** {Nb_Devis}
 Merci de régler **{Montant_Facture}** avant le {Echeance} par virement, en indiquant le n° {Numero_Facture}.
 Bitte überweisen Sie **{Montant_Facture}** bis {Echeance_DE} unter Angabe der Nummer {Numero_Facture}.
 
+Titulaire / Kontoinhaber : {Titulaire}  
 Banque / Bank : {Banque}  
 IBAN : {IBAN} · BIC : {BIC}
 
@@ -44,6 +45,7 @@ pub fn valeurs(d: &Donnees, f: &Facture, x: &Devis) -> BTreeMap<String, String> 
     v.insert("Echeance_DE".into(), pricing::date_de(f.echeance));
     v.insert("Montant_Facture".into(), pricing::euros(f.montant));
     v.insert("Total_Devis".into(), pricing::euros(d.calc(x).total));
+    v.insert("Titulaire".into(), d.p("titulaire"));
     v.insert("Banque".into(), d.p("banque"));
     v.insert("IBAN".into(), d.p("iban"));
     v.insert("BIC".into(), d.p("bic"));

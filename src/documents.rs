@@ -201,6 +201,10 @@ pub fn valeurs_facture(d: &Donnees, f: &Facture, x: &Devis) -> BTreeMap<String, 
     v.insert("Convention_".into(), pricing::date_fr(f.date_facture));
     v.insert("Convention__1mois".into(), pricing::date_fr(f.echeance));
     v.insert("Numero_Facture".into(), f.numero.clone());
+    v.insert("Titulaire".into(), d.p("titulaire"));
+    v.insert("Banque".into(), d.p("banque"));
+    v.insert("IBAN".into(), d.p("iban"));
+    v.insert("BIC".into(), d.p("bic"));
     if f.genre == "acompte" {
         v.insert("Acompte".into(), nombre(f.montant));
     } else {

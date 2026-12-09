@@ -26,12 +26,13 @@ const REGLES: [(&str, &str); 6] = [
     ("validite_mois", "Validité du devis (mois)"),
     ("delai_paiement", "Délai de paiement des factures (jours)"),
 ];
-const TEXTES: [(&str, &str, bool); 8] = [
+const TEXTES: [(&str, &str, bool); 9] = [
     ("ville", "Ville (« Vienne, le … »)", false),
     ("expediteur", "Expéditeur (une ligne par ligne)", true),
     ("conditions", "Conditions (une par ligne)", true),
     ("tva", "Mention TVA", false),
     ("pied", "Pied de page", true),
+    ("titulaire", "Titulaire du compte", false),
     ("banque", "Banque", false),
     ("iban", "IBAN", false),
     ("bic", "BIC", false),
