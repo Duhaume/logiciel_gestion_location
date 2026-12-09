@@ -442,6 +442,15 @@ pub async fn parametres(State(etat): State<App>, c: Connecte) -> Response {
                     }
                 }
             }
+            div.carte #cloture {
+                h3 { "Clôturer l'historique" }
+                p.gris { "Après l'import : tous les devis dont la location se termine au plus tard à cette date (date du devis s'il n'a pas de dates) passent en « Accepté » et sont soldés. Les factures émises deviennent payées et le reste dû devient une facture payée (-T, ou -S s'il y avait déjà un acompte). Les devis refusés ou annulés ne sont pas touchés." }
+                form.barre method="post" action="/parametres/cloture" onsubmit="return confirm('Tous les devis jusqu\'à cette date seront acceptés et payés. Une sauvegarde automatique est faite avant. Continuer ?')" {
+                    label.en-ligne { "Jusqu'au " input type="date" name="jusqu_au" value=(d.p("cloture_historique")) required; }
+                    button.principal type="submit" { "Valider et solder" }
+                }
+                @if !d.p("cloture_historique").is_empty() { p.aide { "Dernière clôture : " (d.p("cloture_historique")) "." } }
+            }
             div.carte {
                 h3 { "Reprendre l'historique des conventions et factures" }
                 p.gris { "Importez d'abord le classeur. Ensuite, chaque convention ou facture (Word ou PDF, sous-dossiers compris) du dossier ci-dessous dont le nom ou le contenu porte un numéro SMJB-… est reliée à son devis. Les modèles vierges sont ignorés." }
@@ -613,6 +622,35 @@ pub async fn voir_ressource(State(etat): State<App>, c: Connecte, Path(id): Path
         Some(r) => super::fichier_mode(std::path::Path::new(&r.chemin), crate::mails::type_mime(&r.nom_fichier), true),
         None => super::non_trouve(&etat, &c, "parametres"),
     }
+}
+
+#[derive(Deserialize)]
+pub struct FormCloture {
+    jusqu_au: String,
+}
+
+pub async fn cloture(State(etat): State<App>, c: Connecte, Form(f): Form<FormCloture>) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    let r = match chrono::NaiveDate::parse_from_str(f.jusqu_au.trim(), "%Y-%m-%d") {
+        Ok(jusqu) => etat.db(Some(c.role()), |db| {
+            let d = Donnees::charge(db)?;
+            let s = crate::sauvegardes::automatique(db, "avant-cloture").map_err(|e| format!("Annulé : la sauvegarde automatique a échoué ({e})."))?;
+            let b = crate::documents::cloture_historique(db, &d, jusqu)?;
+            db.set_param("cloture_historique", &jusqu.format("%Y-%m-%d").to_string())?;
+            Ok(format!(
+                "Historique clôturé au {} : {} devis passé(s) en accepté, {} facture(s) marquée(s) payée(s), {} facture(s) payée(s) créée(s). Pour annuler : restaurer « {} ».",
+                jusqu.format("%d/%m/%Y"),
+                b.acceptes,
+                b.payees,
+                b.creees,
+                s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+            ))
+        }),
+        Err(_) => Err("Date invalide.".into()),
+    };
+    resultat(&etat, &c, r, "/parametres#cloture")
 }
 
 /// Sauvegarde « manuelle » enregistrée sur le serveur.

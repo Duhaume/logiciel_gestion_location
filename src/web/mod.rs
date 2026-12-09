@@ -169,6 +169,7 @@ pub fn routes(etat: App) -> Router {
         .route("/parametres/sauvegardes/fichier", get(reglages::telecharge_sauvegarde))
         .route("/parametres/sauvegardes/restaurer", post(reglages::restaure_serveur))
         .route("/parametres/restaurer", post(reglages::restaure_envoi))
+        .route("/parametres/cloture", post(reglages::cloture))
         .route("/parametres/ressources", post(reglages::enregistre_ressource))
         .route("/parametres/ressources/{id}", get(reglages::voir_ressource))
         .route("/parametres/ressources/{id}/supprimer", post(reglages::supprime_ressource))

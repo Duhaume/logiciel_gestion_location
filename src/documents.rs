@@ -20,6 +20,58 @@ pub fn nombre(x: f64) -> String {
 }
 
 /// Dossier de rangement par année : Documents/<Factures|Contrats>/<année>/
+/// Bilan de la clôture de l'historique.
+#[derive(Default, Debug)]
+pub struct Cloture {
+    pub acceptes: usize,
+    pub payees: usize,
+    pub creees: usize,
+}
+
+/// Clôture l'historique : tous les devis (sauf refusés / annulés) dont la location se termine
+/// au plus tard `jusqu_au` (sans dates : date du devis) deviennent acceptés et entièrement payés.
+/// Les factures émises sont marquées payées ; ce qui reste dû devient une facture payée
+/// (totale « -T » s'il n'y avait aucune facture, sinon solde « -S »), datée du dernier jour de location.
+pub fn cloture_historique(db: &Db, d: &Donnees, jusqu_au: chrono::NaiveDate) -> Result<Cloture, String> {
+    let mut b = Cloture::default();
+    for x in d.devis.iter().filter(|x| !matches!(x.statut.as_str(), "refuse" | "annule")) {
+        let jour = x.dernier_jour().unwrap_or(x.date_devis);
+        if jour > jusqu_au {
+            continue;
+        }
+        if x.statut != "accepte" {
+            db.set_devis_statut(x.id, "accepte", jour)?;
+            b.acceptes += 1;
+        }
+        for f in d.factures.iter().filter(|f| f.devis_id == x.id && f.statut == "emise") {
+            db.set_facture_statut(f.id, "payee", Some(f.date_facture.max(jour)))?;
+            b.payees += 1;
+        }
+        let total = d.calc(x).total;
+        let reste = crate::pricing::arrondi(total - d.facture_sum(x.id, None));
+        if reste > 0.009 {
+            let genre = if d.facture_sum(x.id, None) > 0.0 { "solde" } else { "totale" };
+            db.insert_facture(&Facture {
+                id: 0,
+                numero: db.numero_facture_devis(&x.numero, genre),
+                devis_id: x.id,
+                genre: genre.into(),
+                date_facture: jour,
+                echeance: jour,
+                montant: reste,
+                statut: "payee".into(),
+                date_paiement: Some(jour),
+                notes: format!("Clôture de l'historique au {}", jusqu_au.format("%d/%m/%Y")),
+                docx: None,
+                pdf: None,
+                titre: String::new(),
+            })?;
+            b.creees += 1;
+        }
+    }
+    Ok(b)
+}
+
 /// Nom de fichier d'une facture (sans extension) : « Facture <n° facture> ».
 /// Si une facture annulée porte déjà ce numéro (facture refaite), l'id est ajouté pour ne pas l'écraser.
 pub fn nom_facture(d: &Donnees, f: &Facture) -> String {
@@ -400,6 +452,31 @@ mod tests {
         x.id = db.save_devis(&x).unwrap();
         let d = Donnees::charge(&db).unwrap();
         (db, d, x)
+    }
+
+    #[test]
+    fn cloture_de_l_historique() {
+        let (mut db, d, x) = donnees();
+        db.role = Some(crate::comptes::Role::Admin);
+        let fin = x.dernier_jour().unwrap();
+        // un acompte émis, puis clôture : avant la location rien ne bouge, après tout est payé
+        let total = d.calc(&x).total;
+        db.insert_facture(&Facture { id: 0, numero: format!("{}-A", x.numero), devis_id: x.id, genre: "acompte".into(), date_facture: x.date_devis, echeance: x.date_devis, montant: 100.0, statut: "emise".into(), date_paiement: None, notes: String::new(), docx: None, pdf: None, titre: String::new() }).unwrap();
+        let d = Donnees::charge(&db).unwrap();
+        let b = cloture_historique(&db, &d, fin - chrono::Duration::days(1)).unwrap();
+        assert_eq!((b.acceptes, b.payees, b.creees), (0, 0, 0));
+        let b = cloture_historique(&db, &d, fin).unwrap();
+        assert_eq!((b.acceptes, b.payees, b.creees), (1, 1, 1));
+        let d = Donnees::charge(&db).unwrap();
+        assert_eq!(d.devis_by_id(x.id).unwrap().statut, "accepte");
+        let fs: Vec<_> = d.factures.iter().filter(|f| f.devis_id == x.id).collect();
+        assert!(fs.iter().all(|f| f.statut == "payee"));
+        let solde = fs.iter().find(|f| f.genre == "solde").unwrap();
+        assert_eq!(solde.numero, format!("{}-S", x.numero));
+        assert!((d.paye_sum(x.id) - total).abs() < 0.01);
+        // une deuxième clôture ne change plus rien
+        let b = cloture_historique(&db, &d, fin).unwrap();
+        assert_eq!((b.acceptes, b.payees, b.creees), (0, 0, 0));
     }
 
     #[test]
