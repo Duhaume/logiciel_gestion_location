@@ -389,14 +389,16 @@ pub fn importe(db: &mut Db, path: &Path) -> Result<Bilan, String> {
             // Le total du classeur peut contenir des lignes en plus du forfait (ex. chambre) :
             // on garde l'écart sous forme de ligne libre pour retrouver le même montant.
             // (Le recalcul exact se fait dans l'écran Devis à l'ouverture.)
-            // Colonne « Payé » : numéro de facture (AAAA + 6 chiffres) → facture payée.
-            if accepte && paye.len() >= 10 && paye.chars().all(|c| c.is_ascii_digit()) {
+            // Colonne « Payé » : code du titre (TIT) → facture totale payée, numérotée « <n° devis>-T »,
+            // le code du titre gardé comme référence interne. « x » : payé, sans code.
+            if accepte && !paye.is_empty() {
                 let date_f = signature.clone().unwrap_or_else(|| d2s(date_devis));
+                let titre = if paye.eq_ignore_ascii_case("x") { String::new() } else { paye.clone() };
                 let r = tx
                     .execute(
-                        "INSERT OR IGNORE INTO factures(numero,devis_id,genre,date_facture,echeance,montant,statut,date_paiement,notes)
-                         VALUES (?1,?2,'totale',?3,?3,?4,'payee',?3,'Importée du classeur (colonne Payé)')",
-                        params![paye, id, date_f, code.total],
+                        "INSERT OR IGNORE INTO factures(numero,devis_id,genre,date_facture,echeance,montant,statut,date_paiement,notes,titre)
+                         VALUES (?1,?2,'totale',?3,?3,?4,'payee',?3,'Importée du classeur (colonne Payé)',?5)",
+                        params![format!("{numero}-T"), id, date_f, code.total, titre],
                     )
                     .map_err(|e| e.to_string())?;
                 bilan.factures += r;

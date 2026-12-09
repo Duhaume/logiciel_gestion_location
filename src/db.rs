@@ -411,6 +411,17 @@ fn migre_factures(conn: &Connection) -> Res<()> {
         .map_err(e)?;
     }
     conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS factures_numero_genre ON factures(numero, genre) WHERE statut <> 'annulee';").map_err(e)?;
+    // Factures reprises de l'ancien classeur : la colonne « Payé » contenait le code du titre.
+    // Il devient la référence TIT et la facture prend le numéro du devis + « -T ».
+    conn.execute(
+        "UPDATE factures SET titre = numero,
+                numero = (SELECT d.numero FROM devis d WHERE d.id = factures.devis_id) || '-T'
+         WHERE notes = 'Importée du classeur (colonne Payé)' AND titre = '' AND genre = 'totale'
+           AND numero NOT LIKE '%-T'
+           AND NOT EXISTS (SELECT 1 FROM factures g, devis d WHERE d.id = factures.devis_id AND g.numero = d.numero || '-T' AND g.genre = 'totale')",
+        [],
+    )
+    .map_err(e)?;
     Ok(())
 }
 
@@ -1304,6 +1315,22 @@ mod tests_migration_factures {
         assert!(ins("acompte").is_ok() && ins("solde").is_ok() && ins("acompte").is_err());
         // la migration ne se refait pas
         super::migre_factures(&db.conn).unwrap();
+    }
+
+    #[test]
+    fn titre_repris_de_la_colonne_paye() {
+        let db = super::Db::memory().unwrap();
+        db.conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO devis(id,numero,version,client_id,date_devis,statut,total) VALUES (77,'SMJB-1-45000-3',1,3,'2023-03-15','accepte',500);
+             INSERT INTO factures(numero,devis_id,genre,date_facture,echeance,montant,statut,notes) VALUES ('2023000042',77,'totale','2023-04-01','2023-04-01',500,'payee','Importée du classeur (colonne Payé)');",
+        ).unwrap();
+        super::migre_factures(&db.conn).unwrap();
+        let (n, t): (String, String) = db.conn.query_row("SELECT numero, titre FROM factures WHERE devis_id=77", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((n.as_str(), t.as_str()), ("SMJB-1-45000-3-T", "2023000042"));
+        super::migre_factures(&db.conn).unwrap();
+        let t2: String = db.conn.query_row("SELECT titre FROM factures WHERE devis_id=77", [], |r| r.get(0)).unwrap();
+        assert_eq!(t2, "2023000042");
     }
 }
 
