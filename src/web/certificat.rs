@@ -74,6 +74,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, Qu
                         tr { td { code.champ { "{" (k) "}" } } td.gris { (valeurs.get(k).cloned().unwrap_or_default()) } }
                     }
                 }
+                p.aide { code.champ { "{Signature_Image}" } " : image de la signature (Paramètres → Logos et signature)" @if d.logo_chemin("signature").is_none() { strong { " — aucune image enregistrée pour l'instant" } } "." }
                 p.aide { "Tous les autres champs de la convention sont aussi utilisables : " a href={ "/champs?devis=" (x.id) } { "voir la liste" } "." }
             }
             script { (PreEscaped(r#"

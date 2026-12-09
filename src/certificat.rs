@@ -25,7 +25,7 @@ Fait à {Ville_Etablissement}, le {Date_Certificat}
 
 | | L'ordonnateur |
 |---|---|
-| | |
+| | {Signature_Image} |
 | | ______________________ |
 "#;
 
@@ -41,7 +41,7 @@ Fait à {Ville_Etablissement}, le {Date_Certificat}
 
 | | L'ordonnateur |
 |---|---|
-| | |
+| | {Signature_Image} |
 | | ______________________ |
 "#;
 
@@ -53,7 +53,7 @@ Fait à {Ville_Etablissement}, le {Date_Certificat}
 
 | | L'ordonnateur |
 |---|---|
-| | |
+| | {Signature_Image} |
 | | ______________________ |
 "#;
 

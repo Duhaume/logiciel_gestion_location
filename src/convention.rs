@@ -135,9 +135,14 @@ pub fn analyse(md: &str) -> Vec<Bloc> {
     blocs
 }
 
+/// Emplacement de l'image de signature (Paramètres → Logos) : remplacé à la mise en page.
+pub const MARQUE_SIGNATURE: &str = "\u{2063}SIGNATURE\u{2063}";
+
 /// Remplace les repères {{Champ}}, {Champ} et «Champ» ; les repères inconnus restent visibles.
+/// {Signature_Image} devient l'emplacement de l'image de signature.
 pub fn remplit(md: &str, valeurs: &BTreeMap<String, String>) -> String {
-    crate::mails::remplace(&unifie(md), valeurs)
+    let u = unifie(md).replace("{Signature_Image}", MARQUE_SIGNATURE);
+    crate::mails::remplace(&u, valeurs)
 }
 
 /// {{Champ}} et «Champ» → {Champ} ; les guillemets « … » d'un texte ordinaire restent tels quels.
@@ -167,7 +172,7 @@ fn unifie(md: &str) -> String {
 
 /// Repères présents dans un texte (dans l'ordre, sans doublon).
 pub fn reperes(md: &str) -> Vec<String> {
-    let u = unifie(md);
+    let u = unifie(md).replace("{Signature_Image}", "");
     let mut v: Vec<String> = vec![];
     let mut reste = u.as_str();
     while let Some(i) = reste.find('{') {
@@ -236,7 +241,7 @@ Fait à {Ville_Etablissement}, le {Date_Convention} / {Date_Convention_DE}
 |---|---|
 | {Etablissement} | {Asso} — {Contact} |
 | Signature / Unterschrift : | Signature / Unterschrift : |
-| ______________________ | ______________________ |
+| {Signature_Image} |   |
 "#;
 
 /// Convertit un modèle Word (.docx) en Markdown : paragraphes, titres, gras, listes, tableaux ;
@@ -467,7 +472,8 @@ mod tests {
         v.insert("Asso".to_string(), "Cie".to_string());
         v.insert("Prix".to_string(), "1 200 €".to_string());
         assert_eq!(remplit("{{Asso}} — {Prix} — «Asso» — {{Inconnu}}", &v), "Cie — 1 200 € — Cie — {Inconnu}");
-        assert_eq!(reperes("{{Asso}} {Prix} «Asso» {pas valide}"), vec!["Asso", "Prix"]);
+        assert_eq!(reperes("{{Asso}} {Prix} «Asso» {pas valide} {Signature_Image}"), vec!["Asso", "Prix"]);
+        assert_eq!(remplit("a {{Signature_Image}} b", &v), format!("a {MARQUE_SIGNATURE} b"));
         assert_eq!(remplit("ci-après « le propriétaire », «Asso»", &v), "ci-après « le propriétaire », Cie");
         assert!(reperes(MODELE_DEFAUT).contains(&"Acompte".to_string()));
     }

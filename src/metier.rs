@@ -15,6 +15,7 @@ pub const PARAM_DEFAUTS: &[(&str, &str)] = &[
     ("nom_lieu", pricing::NOM_LIEU_DEFAUT),
     ("logo", ""),
     ("logo2", ""),
+    ("signature", ""),
     ("ville", "Vienne"),
     // En-tête et pied de page : valeurs à compléter dans Paramètres (rien de personnel dans le code publié)
     ("expediteur", "Votre organisation\nVotre nom\nvotre.adresse@exemple.org"),
@@ -252,6 +253,7 @@ impl Donnees {
             etablissement: self.etablissement(),
             logo: self.logo_chemin("logo"),
             logo2: self.logo_chemin("logo2"),
+            signature: self.logo_chemin("signature"),
             expediteur: lines("expediteur"),
             pied: lines("pied"),
             conditions: lines("conditions"),

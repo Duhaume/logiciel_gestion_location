@@ -112,6 +112,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                 div.carte #convention {
                     h3 { "Convention" }
                     p.gris { "Texte de la convention : " code { "{Champ}" } ", " code { "{{Champ}}" } " ou " code { "«Champ»" } ". Modèle Word : champ de publipostage «Champ»." }
+                    p.gris { code.champ { "{Signature_Image}" } " — image de la signature (Paramètres → Logos et signature), seule sur sa ligne ou dans une case de tableau. Texte de la convention et certificats uniquement." }
                     (tableau(&base, "{Champ}"))
                 }
                 div {

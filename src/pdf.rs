@@ -17,6 +17,8 @@ pub struct Entete {
     /// Logo principal (en-tête) et logo secondaire (pied de page), fichiers image facultatifs.
     pub logo: Option<std::path::PathBuf>,
     pub logo2: Option<std::path::PathBuf>,
+    /// Image de la signature (champ {Signature_Image} des conventions et certificats).
+    pub signature: Option<std::path::PathBuf>,
     pub expediteur: Vec<String>,
     pub pied: Vec<String>,
     pub conditions: Vec<String>,
@@ -647,6 +649,15 @@ pub fn facture_pdf(
 
 use crate::convention::{Bloc, Morceau};
 
+/// Hauteur réservée à l'image de signature (mm).
+const HAUT_SIGNATURE: f32 = 16.0;
+
+/// Paragraphe ou cellule réduit au champ {Signature_Image}.
+fn est_signature(m: &[Morceau]) -> bool {
+    let t: String = m.iter().map(|x| x.texte.as_str()).collect();
+    t.trim() == crate::convention::MARQUE_SIGNATURE
+}
+
 /// Bas de la zone de texte (au-dessus du pied de page).
 fn bas_de_page(e: &Entete) -> f32 {
     if e.trame.pied { 266.0 } else { 282.0 }
@@ -777,6 +788,13 @@ pub fn convention_pdf(out: &Path, e: &Entete, titre: &str, numero: &str, jour: c
                 precedent_titre = true;
                 continue;
             }
+            Bloc::Para(m) if est_signature(m) => {
+                pg.place(HAUT_SIGNATURE + 2.0);
+                if let Some(s) = &e.signature {
+                    place_logo(&pg.p, s, x0, pg.y, 70.0, HAUT_SIGNATURE, false);
+                }
+                pg.y += HAUT_SIGNATURE + 2.0;
+            }
             Bloc::Para(m) => {
                 ecrit_riche(&mut pg, x0, largeur, 9.5, m, false);
                 pg.y += 2.2;
@@ -811,7 +829,8 @@ pub fn convention_pdf(out: &Path, e: &Entete, titre: &str, numero: &str, jour: c
                     .map(|(i, rang)| {
                         let gras = *entete && i == 0;
                         let nb = rang.iter().map(|m| lignes_riches(&pg.p, m, col - 4.0, size, gras).len()).max().unwrap_or(0).max(1);
-                        nb as f32 * h + 2.4
+                        let sig = if rang.iter().any(|m| est_signature(m)) { HAUT_SIGNATURE + 2.4 } else { 0.0 };
+                        (nb as f32 * h + 2.4).max(sig)
                     })
                     .sum();
                 if total <= bas_de_page(e) - 18.0 {
@@ -819,14 +838,20 @@ pub fn convention_pdf(out: &Path, e: &Entete, titre: &str, numero: &str, jour: c
                 }
                 for (i, rang) in lignes.iter().enumerate() {
                     let gras = *entete && i == 0;
+                    let sig: Vec<bool> = (0..n).map(|k| rang.get(k).map(|m| est_signature(m)).unwrap_or(false)).collect();
                     let cellules: Vec<Vec<Vec<(String, bool, f32)>>> = (0..n)
-                        .map(|k| rang.get(k).map(|m| lignes_riches(&pg.p, m, col - 4.0, size, gras)).unwrap_or_default())
+                        .map(|k| if sig[k] { vec![] } else { rang.get(k).map(|m| lignes_riches(&pg.p, m, col - 4.0, size, gras)).unwrap_or_default() })
                         .collect();
                     let nb = cellules.iter().map(|c| c.len()).max().unwrap_or(0).max(1);
-                    let haut = nb as f32 * h + 2.4;
+                    let haut = (nb as f32 * h + 2.4).max(if sig.contains(&true) { HAUT_SIGNATURE + 2.4 } else { 0.0 });
                     pg.place(haut);
                     if gras {
                         pg.p.rect(x0, pg.y, largeur, haut, rgb(t.fond_titres));
+                    }
+                    if let Some(s) = &e.signature {
+                        for k in (0..n).filter(|&k| sig[k]) {
+                            place_logo(&pg.p, s, x0 + k as f32 * col + 2.0, pg.y + 1.2, col - 4.0, HAUT_SIGNATURE, false);
+                        }
                     }
                     for (k, cel) in cellules.iter().enumerate() {
                         for (j, ligne) in cel.iter().enumerate() {
@@ -897,6 +922,7 @@ mod tests {
             etablissement: "Établissement Exemple".into(),
             logo: logo_test.clone(),
             logo2: logo_test,
+            signature: None,
             expediteur: vec!["Expéditeur ligne 1".into(), "Ligne 2".into()],
             pied: vec!["Pied de page — adresse".into()],
             conditions: vec!["Le forfait inclut le nettoyage. // In der Pauschale sind die Reinigungsdienste inkludiert.".into()],

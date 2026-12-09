@@ -354,8 +354,8 @@ pub async fn parametres(State(etat): State<App>, c: Connecte) -> Response {
                 }
             }
             div.carte {
-                h3 { "Logos" }
-                @for (k, l) in [("logo", "Logo principal (en-tête, application)"), ("logo2", "Logo secondaire (pied de page des PDF)")] {
+                h3 { "Logos et signature" }
+                @for (k, l) in [("logo", "Logo principal (en-tête, application)"), ("logo2", "Logo secondaire (pied de page des PDF)"), ("signature", "Signature (conventions et certificats, champ {Signature_Image})")] {
                     div.ligne-modele {
                         span { strong { (l) " : " } (nom(k)) }
                         form method="post" action={ "/parametres/logo/" (k) } enctype="multipart/form-data" {
@@ -479,7 +479,7 @@ pub async fn enregistre_textes(State(etat): State<App>, c: Connecte, Form(f): Fo
 
 pub async fn envoie_logo(State(etat): State<App>, c: Connecte, Path(cle): Path<String>, m: Multipart) -> Response {
     let r = async {
-        if c.role() != Role::Admin || !["logo", "logo2"].contains(&cle.as_str()) {
+        if c.role() != Role::Admin || !["logo", "logo2", "signature"].contains(&cle.as_str()) {
             return Err("Réservé aux administrateurs.".to_string());
         }
         let (_, f) = lit_envoi(m).await?;
@@ -496,15 +496,15 @@ pub async fn envoie_logo(State(etat): State<App>, c: Connecte, Path(cle): Path<S
         let cible = dossier.join(format!("{cle}.{ext}"));
         std::fs::write(&cible, &octets).map_err(|e| e.to_string())?;
         etat.db(Some(c.role()), |db| db.set_param(&cle, &cible.to_string_lossy()))?;
-        Ok(format!("Logo « {nom} » enregistré."))
+        Ok(format!("{} « {nom} » enregistré{}.", if cle == "signature" { "Signature" } else { "Logo" }, if cle == "signature" { "e" } else { "" }))
     }
     .await;
     resultat(&etat, &c, r, "/parametres")
 }
 
 pub async fn retire_logo(State(etat): State<App>, c: Connecte, Path(cle): Path<String>) -> Response {
-    let r = if ["logo", "logo2"].contains(&cle.as_str()) {
-        etat.db(Some(c.role()), |db| db.set_param(&cle, "")).map(|_| "Logo retiré.".to_string())
+    let r = if ["logo", "logo2", "signature"].contains(&cle.as_str()) {
+        etat.db(Some(c.role()), |db| db.set_param(&cle, "")).map(|_| if cle == "signature" { "Signature retirée." } else { "Logo retiré." }.to_string())
     } else {
         Err("Logo inconnu.".into())
     };
