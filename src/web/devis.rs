@@ -338,6 +338,7 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
     let mut clients: Vec<_> = d.clients.iter().collect();
     clients.sort_by_key(|cl| docx::norm(&cl.nom));
     let docs: Vec<_> = d.documents.iter().filter(|doc| x.id != 0 && doc.devis_id == Some(x.id)).collect();
+    let dates_initiales = d.reports.get(&x.id).cloned().unwrap_or_default();
     html! {
         p { a href="/devis" { "← Liste des devis" } }
         div.entete-fiche {
@@ -559,6 +560,23 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                                     }
                                 }
                             }
+                            @if x.id != 0 && c.peut_ecrire() {
+                                div #suivi-location {
+                                    h3 { "Report ou annulation" }
+                                    @let initiales = dates_initiales;
+                                    p.aide {
+                                        "Report : changez les dates ci-dessus puis enregistrez ; l'acompte déjà payé reste acquis. Annulez la facture de solde si elle est déjà émise, puis refaites convention et facture."
+                                        @if !initiales.is_empty() { br; "Dates d'origine : " strong { (initiales) } }
+                                    }
+                                    div.barre {
+                                        a.bouton.petit href={ "/devis/" (x.id) "/certificat" } { "📄 Certificat administratif" }
+                                        @if x.statut != "annule" {
+                                            button.petit.danger type="submit" form="annule-location"
+                                                onclick="return confirm('Annuler cette location ? Le devis passe en « Annulé », les factures de solde non payées sont annulées, l\'acompte est conservé.')" { "Annuler la location" }
+                                        }
+                                    }
+                                }
+                            }
                             @if !docs.is_empty() {
                                 h3 { "Documents (historique)" }
                                 ul { @for doc in &docs { li { span.gris { (doc.genre) " " } a href={ "/documents/" (doc.id) } { (std::path::Path::new(&doc.fichier).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()) } } } }
@@ -571,6 +589,7 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
         }
         // formulaires des actions de facturation : hors du formulaire du devis (pas de formulaires imbriqués)
         @if x.id != 0 {
+            form hidden id="annule-location" method="post" action={ "/devis/" (x.id) "/annuler-location" } {}
             @for genre in ["acompte", "solde", "totale"] {
                 form hidden id={ "facture-" (genre) } method="post" action={ "/devis/" (x.id) "/facture" } { input type="hidden" name="genre" value=(genre); }
             }

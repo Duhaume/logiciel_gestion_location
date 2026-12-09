@@ -194,6 +194,8 @@ pub struct Donnees {
     pub tarifs_des: Option<NaiveDate>,
     /// fichiers ressources pour les mails (fiche technique, plan…)
     pub ressources: Vec<crate::ressources::Ressource>,
+    /// devis reportés : id → dates prévues à l'origine
+    pub reports: std::collections::BTreeMap<i64, String>,
     pub devis: Vec<Devis>,
     pub factures: Vec<Facture>,
     pub contrats: Vec<Contrat>,
@@ -216,6 +218,7 @@ impl Donnees {
             tarifs: db.tarifs()?,
             tarifs_futurs: db.tarifs_futurs()?,
             ressources: crate::ressources::liste(db)?,
+            reports: db.reports()?,
             tarifs_des: NaiveDate::parse_from_str(params.get("tarifs_futurs_des").map(|s| s.as_str()).unwrap_or(""), "%Y-%m-%d").ok(),
             devis: db.devis_list()?,
             factures: db.factures()?,

@@ -452,6 +452,7 @@ impl Db {
             "ALTER TABLE factures ADD COLUMN pdf TEXT",
             "ALTER TABLE clients ADD COLUMN langue TEXT NOT NULL DEFAULT 'fr'",
             "ALTER TABLE factures ADD COLUMN titre TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE devis ADD COLUMN dates_initiales TEXT NOT NULL DEFAULT ''",
         ] {
             let _ = conn.execute(sql, []);
         }
@@ -875,6 +876,31 @@ impl Db {
             .map_err(e)?;
             tx.last_insert_rowid()
         } else {
+            // report : un devis accepté ou déjà facturé change de dates → on garde les dates d'origine (une fois)
+            let anciennes: Vec<String> = {
+                let mut st = tx.prepare("SELECT jour FROM devis_dates WHERE devis_id=?1 AND genre='jour' ORDER BY jour").map_err(e)?;
+                let v = st.query_map(params![d.id], |r| r.get::<_, String>(0)).map_err(e)?.collect::<Result<Vec<_>, _>>().map_err(e)?;
+                v
+            };
+            let nouvelles: Vec<String> = d.jours.iter().map(|j| d2s(*j)).collect();
+            if !anciennes.is_empty() && anciennes != nouvelles {
+                let engage: i64 = tx
+                    .query_row(
+                        "SELECT (SELECT COUNT(*) FROM devis WHERE id=?1 AND statut='accepte') + (SELECT COUNT(*) FROM factures WHERE devis_id=?1 AND statut<>'annulee')",
+                        params![d.id],
+                        |r| r.get(0),
+                    )
+                    .map_err(e)?;
+                if engage > 0 {
+                    let texte = anciennes
+                        .iter()
+                        .filter_map(|j| NaiveDate::parse_from_str(j, "%Y-%m-%d").ok())
+                        .map(crate::pricing::date_fr)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    tx.execute("UPDATE devis SET dates_initiales=?1 WHERE id=?2 AND dates_initiales=''", params![texte, d.id]).map_err(e)?;
+                }
+            }
             tx.execute(
                 "UPDATE devis SET numero=?1,version=?2,client_id=?3,date_devis=?4,motif_code=?5,studio_code=?6,foyer_code=?7,
                    reunion_code=?8,surtaxe=?9,remise=?10,tapis=?11,technicien=?12,plage=?13,statut=?14,date_signature=?15,
@@ -1012,6 +1038,16 @@ impl Db {
             return devis.to_string();
         }
         (2..).map(|i| format!("{devis}-{i}")).find(|n| !existe(n)).unwrap_or_else(|| devis.to_string())
+    }
+    /// Devis reportés : id → dates prévues à l'origine.
+    pub fn reports(&self) -> Res<std::collections::BTreeMap<i64, String>> {
+        let mut st = self.conn.prepare("SELECT id, dates_initiales FROM devis WHERE dates_initiales <> ''").map_err(e)?;
+        let v = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(e)?.collect::<Result<_, _>>().map_err(e)?;
+        Ok(v)
+    }
+    /// Dates prévues avant un report (vide si la location n'a pas été reportée).
+    pub fn dates_initiales(&self, devis_id: i64) -> String {
+        self.conn.query_row("SELECT dates_initiales FROM devis WHERE id=?1", params![devis_id], |r| r.get(0)).unwrap_or_default()
     }
     /// Référence interne (n° de titre TIT…) : indication, non imprimée.
     pub fn set_facture_titre(&self, id: i64, titre: &str) -> Res<()> {

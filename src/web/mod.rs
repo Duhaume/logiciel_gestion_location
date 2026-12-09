@@ -4,6 +4,7 @@ mod clients;
 mod connexion;
 mod annees;
 mod calendrier;
+mod certificat;
 mod champs;
 mod contrats;
 mod convention;
@@ -114,6 +115,10 @@ pub fn routes(etat: App) -> Router {
         .route("/devis/edition", post(devis::edition))
         .route("/devis/{id}", get(devis::fiche))
         .route("/champs", get(champs::ecran))
+        .route("/devis/{id}/certificat", get(certificat::ecran).post(certificat::cree))
+        .route("/devis/{id}/certificat/apercu", post(certificat::apercu))
+        .route("/devis/{id}/certificat/modele", post(certificat::enregistre_modele))
+        .route("/devis/{id}/annuler-location", post(certificat::annule_location))
         .route("/calendrier", get(calendrier::ecran))
         .route("/calendrier/lien", post(calendrier::nouveau_lien))
         .route("/calendrier/jours", post(calendrier::ajoute_jour))
@@ -1071,6 +1076,69 @@ mod tests_etape4 {
         assert!(t.contains("STATUS:CONFIRMED") && t.contains("STATUS:TENTATIVE") && t.contains(&format!("URL:http://srv:9080/devis/{ida}")));
         let (_, _, b) = envoie(&r, get("/calendrier")).await;
         assert!(String::from_utf8_lossy(&b).contains(&format!("calendrier.ics?jeton={jeton}")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn report_annulation_et_certificat() {
+        let _env = ENV_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gl-certif-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("GESTION_LOCATION_DB", dir.join("x.sqlite"));
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        db.role = Some(Role::Admin);
+        db.set_param("dossier_documents", &dir.join("docs").to_string_lossy()).unwrap();
+        let jour = chrono::NaiveDate::from_ymd_opt(2031, 6, 10).unwrap();
+        let mut x = crate::db::Devis::nouveau(jour - chrono::Duration::days(90));
+        x.client_id = db.clients().unwrap()[0].id;
+        x.studio = 1.0;
+        x.jours = vec![jour];
+        x.statut = "accepte".into();
+        x.numero = crate::pricing::numero_devis(x.version, x.date_devis, x.client_id);
+        x.id = db.save_devis(&x).unwrap();
+        let facture = |genre: &str, statut: &str| crate::db::Facture { id: 0, numero: db.numero_facture_devis(&x.numero, genre), devis_id: x.id, genre: genre.into(), date_facture: x.date_devis, echeance: x.date_devis, montant: 100.0, statut: statut.into(), date_paiement: None, notes: String::new(), docx: None, pdf: None, titre: String::new() };
+        let fa = facture("acompte", "payee");
+        db.insert_facture(&fa).unwrap();
+        let fs = facture("solde", "emise");
+        db.insert_facture(&fs).unwrap();
+        // report : nouvelles dates → dates d'origine gardées
+        x.jours = vec![jour + chrono::Duration::days(30)];
+        db.save_devis(&x).unwrap();
+        assert_eq!(db.dates_initiales(x.id), crate::pricing::date_fr(jour));
+        x.jours = vec![jour + chrono::Duration::days(31)];
+        db.save_devis(&x).unwrap();
+        assert_eq!(db.dates_initiales(x.id), crate::pricing::date_fr(jour), "les dates d'origine ne bougent plus");
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let admin = session(&r, crate::demo::LOGIN, crate::demo::MDP).await;
+        let get = |u: String| Request::get(u).header("cookie", &admin).body(Body::empty()).unwrap();
+
+        let (_, _, b) = envoie(&r, get(format!("/devis/{}", x.id))).await;
+        let t = String::from_utf8_lossy(&b);
+        assert!(t.contains("Report ou annulation") && t.contains("Dates d'origine") && t.contains("Annuler la location"));
+        let (_, _, b) = envoie(&r, get(format!("/devis/{}/certificat", x.id))).await;
+        assert!(String::from_utf8_lossy(&b).contains("initialement prévue"), "type report par défaut");
+
+        // annulation : devis annulé, solde annulé, acompte conservé
+        let (_, h, _) = envoie(&r, post(&admin, &format!("/devis/{}/annuler-location", x.id), "")).await;
+        assert_eq!(h.get(header::LOCATION).unwrap(), &format!("/devis/{}/certificat?type=annulation", x.id));
+        let d = etat.db(None, |db| crate::metier::Donnees::charge(db)).unwrap();
+        assert_eq!(d.devis_by_id(x.id).unwrap().statut, "annule");
+        let st: Vec<(String, String)> = d.factures.iter().filter(|f| f.devis_id == x.id).map(|f| (f.genre.clone(), f.statut.clone())).collect();
+        assert!(st.contains(&("acompte".into(), "payee".into())) && st.contains(&("solde".into(), "annulee".into())));
+
+        // certificat : PDF créé dans le dossier de la location, rattaché, proposé en pièce jointe
+        let texte = "Annulation de {Asso}. Factures : {Factures_Annulees}. Encaissé : {Montant_Encaisse} €.";
+        envoie(&r, post(&admin, &format!("/devis/{}/certificat", x.id), &format!("type=annulation&texte={}", texte.replace(' ', "+").replace('{', "%7B").replace('}', "%7D")))).await;
+        let d = etat.db(None, |db| crate::metier::Donnees::charge(db)).unwrap();
+        let doc = d.documents.iter().find(|doc| doc.devis_id == Some(x.id) && doc.genre == "autre").expect("certificat rattaché");
+        assert!(doc.fichier.contains("Certificat administratif") && std::path::Path::new(&doc.fichier).is_file());
+        let v = etat.db(None, |db| Ok::<_, String>(crate::certificat::valeurs(db, &d, &x))).unwrap();
+        assert!(v["Factures_Annulees"].contains(&fs.numero) && v["Montant_Encaisse"].starts_with("100"));
+        assert!(crate::mails::pieces_possibles(&d, &x).iter().any(|(k, _)| k == &format!("doc:{}", doc.id)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test(flavor = "multi_thread")]

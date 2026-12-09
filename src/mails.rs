@@ -449,6 +449,11 @@ pub fn pieces_possibles(d: &Donnees, x: &Devis) -> Vec<(String, String)> {
     for f in d.factures.iter().filter(|f| f.devis_id == x.id && f.statut != "annulee") {
         v.push((format!("facture:{}", f.id), format!("Facture {} — {} — {} (PDF)", f.numero, crate::metier::genre_facture(&f.genre).to_lowercase(), euros(f.montant))));
     }
+    // certificats administratifs et autres documents rattachés au devis
+    for doc in d.documents.iter().filter(|doc| doc.devis_id == Some(x.id) && doc.genre == "autre" && std::path::Path::new(&doc.fichier).is_file()) {
+        let nom = std::path::Path::new(&doc.fichier).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        v.push((format!("doc:{}", doc.id), nom));
+    }
     v
 }
 
@@ -487,6 +492,12 @@ pub fn prepare_pieces(d: &Donnees, x: &Devis, choix: &[String]) -> Res<Vec<Piece
                     _ => documents::fichiers_facture(d, f)?.1,
                 };
                 v.push(Piece { nom: format!("{}.pdf", documents::nom_facture(d, f)), octets: lit(&p)?, mime: "application/pdf" });
+            }
+            "doc" => {
+                let doc = d.documents.iter().find(|doc| doc.id == id && doc.devis_id == Some(x.id)).ok_or("Document introuvable.")?;
+                let p = std::path::PathBuf::from(&doc.fichier);
+                let nom = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "document.pdf".into());
+                v.push(Piece { mime: type_mime(&nom), nom, octets: lit(&p)? });
             }
             _ => return Err(format!("Pièce inconnue : {c}")),
         }
