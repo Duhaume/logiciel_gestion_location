@@ -822,6 +822,22 @@ mod tests_etape2 {
         let (_, _, b) = envoie(&r, get("/factures?filtre=payee")).await;
         assert!(texte(&b).contains(&f.numero));
 
+        // choix du format à la création : modèle Word ou facture du logiciel
+        envoie(&r, multipart("/modeles/modele_facture", &ck, &[("retour", "/parametres")], ("Facture.docx", &docx_minimal()))).await;
+        assert!(etat.db(None, |db| db.param("modele_facture").unwrap()).ends_with(".docx"));
+        etat.db(None, |db| { db.role = Some(Role::Admin); db.set_param("factures_pdf_integre", "1") }).unwrap();
+        let (_, _, b) = envoie(&r, get(&format!("/devis/{}", x.id))).await;
+        let t = texte(&b);
+        assert!(t.contains("Modèle Word (+ PDF)") && t.contains("value=\"logiciel\" form=\"facture\" checked"), "défaut : réglage de la Mise en page");
+        let (st, h, _) = envoie(&r, post(&format!("/devis/{}/facture", x.id), "genre=solde&format=word")).await;
+        assert_eq!(st, StatusCode::SEE_OTHER, "{h:?}");
+        let solde = etat.db(None, |db| db.factures().unwrap().into_iter().find(|f| f.devis_id == x.id && f.genre == "solde").unwrap());
+        assert!(solde.docx.as_deref().map(|p| p.ends_with(".docx")).unwrap_or(false), "Word créé malgré le réglage");
+        envoie(&r, post(&format!("/factures/{}/statut", solde.id), "statut=annulee")).await;
+        envoie(&r, post(&format!("/devis/{}/facture", x.id), "genre=solde&format=logiciel")).await;
+        let solde2 = etat.db(None, |db| db.factures().unwrap().into_iter().find(|f| f.devis_id == x.id && f.genre == "solde" && f.statut == "emise").unwrap());
+        assert!(solde2.docx.is_none() && solde2.pdf.is_some(), "facture du logiciel");
+
         // modèle de convention envoyé, puis convention générée (Word seulement : pas de LibreOffice ici)
         let (_, _, _) = envoie(&r, multipart("/modeles/modele_contrat", &ck, &[("retour", "/contrats")], ("Convention.docx", &docx_minimal()))).await;
         let modele = etat.db(None, |db| db.param("modele_contrat").unwrap());

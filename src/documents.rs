@@ -258,10 +258,21 @@ pub fn enregistre_facture(db: &Db, d: &Donnees, x: &Devis, genre: &str) -> Resul
 
 /// Facture au format du modèle Word (fichier .docx modifiable). `Ok(None)` : pas de modèle choisi.
 pub fn export_facture_word(d: &Donnees, f: &Facture) -> Result<Option<PathBuf>, String> {
+    export_facture_word_choix(d, f, None)
+}
+
+/// Un modèle Word existe-t-il pour ce type de facture ?
+pub fn modele_facture_word(d: &Donnees, genre: &str) -> bool {
+    !d.p(if genre == "acompte" { "modele_facture_acompte" } else { "modele_facture" }).trim().is_empty()
+}
+
+/// `word` : Some(true) = modèle Word, Some(false) = facture du logiciel, None = réglage de la Mise en page.
+pub fn export_facture_word_choix(d: &Donnees, f: &Facture, word: Option<bool>) -> Result<Option<PathBuf>, String> {
     let x = d.devis_by_id(f.devis_id).ok_or("devis introuvable")?;
     let key = if f.genre == "acompte" { "modele_facture_acompte" } else { "modele_facture" };
-    // « Mise en page des documents » : les factures peuvent ignorer le modèle Word
-    if d.p(key).trim().is_empty() || d.p("factures_pdf_integre") == "1" {
+    // « Mise en page des documents » : les factures peuvent ignorer le modèle Word (sauf choix contraire à la création)
+    let veut_word = word.unwrap_or(d.p("factures_pdf_integre") != "1");
+    if d.p(key).trim().is_empty() || !veut_word {
         return Ok(None);
     }
     let modele = modele_docx(d, key).map_err(|e| format!("Facture Word non créée : {e}"))?;
@@ -288,8 +299,12 @@ pub fn export_facture_pdf(d: &Donnees, f: &Facture) -> Result<PathBuf, String> {
 /// Crée (ou recrée) les fichiers d'une facture : le Word depuis le modèle, puis le PDF (converti depuis le Word,
 /// ou PDF intégré si pas de modèle / pas de LibreOffice). Renvoie (Word, PDF, remarques).
 pub fn fichiers_facture(d: &Donnees, f: &Facture) -> Result<(Option<PathBuf>, PathBuf, Vec<String>), String> {
+    fichiers_facture_choix(d, f, None)
+}
+
+pub fn fichiers_facture_choix(d: &Donnees, f: &Facture, word: Option<bool>) -> Result<(Option<PathBuf>, PathBuf, Vec<String>), String> {
     let mut notes = vec![];
-    let word = match export_facture_word(d, f) {
+    let word = match export_facture_word_choix(d, f, word) {
         Ok(w) => w,
         Err(e) => {
             notes.push(e);

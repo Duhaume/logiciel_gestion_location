@@ -495,10 +495,18 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                             h3 { "Facturation" }
                             p.gris { "Déjà facturé : " (euros(d.facture_sum(x.id, None))) " · encaissé : " (euros(d.paye_sum(x.id))) }
                             @if c.peut_ecrire() {
+                                @if crate::documents::modele_facture_word(d, "acompte") || crate::documents::modele_facture_word(d, "solde") {
+                                    @let integre = d.p("factures_pdf_integre") == "1";
+                                    div.barre.format-facture {
+                                        span.gris { "Format : " }
+                                        label.case { input type="radio" name="format" value="logiciel" form="facture" checked[integre]; "Facture du logiciel (PDF)" }
+                                        label.case { input type="radio" name="format" value="word" form="facture" checked[!integre]; "Modèle Word (+ PDF)" }
+                                    }
+                                }
                                 div.boutons {
                                     @for (genre, libelle) in [("acompte", "Facture d'acompte"), ("solde", "Facture de solde"), ("totale", "Facture totale")] {
                                         @let m = crate::documents::montant_facture(d, x, genre);
-                                        button.petit type="submit" form={ "facture-" (genre) } disabled[m.is_err()] title=[m.as_ref().err()] {
+                                        button.petit type="submit" form="facture" name="genre" value=(genre) disabled[m.is_err()] title=[m.as_ref().err()] {
                                             (libelle) @if let Ok(v) = m { " (" (euros(v)) ")" }
                                         }
                                     }
@@ -590,9 +598,7 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
         // formulaires des actions de facturation : hors du formulaire du devis (pas de formulaires imbriqués)
         @if x.id != 0 {
             form hidden id="annule-location" method="post" action={ "/devis/" (x.id) "/annuler-location" } {}
-            @for genre in ["acompte", "solde", "totale"] {
-                form hidden id={ "facture-" (genre) } method="post" action={ "/devis/" (x.id) "/facture" } { input type="hidden" name="genre" value=(genre); }
-            }
+            form hidden id="facture" method="post" action={ "/devis/" (x.id) "/facture" } {}
             @for f in d.factures.iter().filter(|f| f.devis_id == x.id) {
                 form hidden id={ "tit-" (f.id) } method="post" action={ "/factures/" (f.id) "/titre" } {}
             }

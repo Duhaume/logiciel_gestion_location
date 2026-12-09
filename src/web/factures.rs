@@ -140,6 +140,9 @@ fn statut_bouton(id: i64, statut: &str, texte: &str, classe: &str, conf: Option<
 #[derive(Deserialize)]
 pub struct FormGenre {
     genre: String,
+    /// « word » ou « logiciel » ; absent : réglage de la Mise en page
+    #[serde(default)]
+    format: String,
 }
 
 /// Crée une facture depuis un devis, puis ses fichiers (Word + PDF) ; le PDF est téléchargé.
@@ -163,7 +166,12 @@ pub async fn cree(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, For
     };
     let mut msg = format!("Facture {} créée ({}).", f.numero, euros(f.montant));
     let mut erreur = false;
-    match documents::fichiers_facture(&d, &f) {
+    let choix = match g.format.as_str() {
+        "word" => Some(true),
+        "logiciel" => Some(false),
+        _ => None,
+    };
+    match documents::fichiers_facture_choix(&d, &f, choix) {
         Ok((word, pdf, notes)) => {
             let w = word.map(|w| w.to_string_lossy().to_string());
             let _ = etat.db(Some(c.role()), |db| db.set_facture_fichiers(f.id, w.as_deref(), Some(&pdf.to_string_lossy())));
