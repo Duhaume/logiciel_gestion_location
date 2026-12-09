@@ -9,6 +9,7 @@ mod db;
 mod demo;
 mod documents;
 mod docx;
+mod facture_md;
 mod historique;
 mod import;
 mod mails;

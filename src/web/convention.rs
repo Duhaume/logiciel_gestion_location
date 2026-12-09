@@ -191,27 +191,10 @@ pub async fn importe(State(etat): State<App>, c: Connecte, m: Multipart) -> Resp
     if let Some(r) = refuse(&etat, &c) {
         return r;
     }
-    let r = async {
+    let r: Result<String, String> = async {
         let (_, f) = lit_envoi(m).await?;
         let (nom, octets) = f.ok_or("Choisissez un fichier.")?;
-        let ext = std::path::Path::new(&nom).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let md = if ext == "docx" {
-            if !documents::ressemble_docx(&octets) {
-                return Err("Ce fichier n'est pas un document Word .docx.".to_string());
-            }
-            let tmp = std::env::temp_dir().join(format!("import-conv-{}-{}.docx", std::process::id(), c.user.id));
-            std::fs::write(&tmp, &octets).map_err(|e| e.to_string())?;
-            let r = convention::depuis_docx(&tmp);
-            let _ = std::fs::remove_file(&tmp);
-            r?
-        } else if ["md", "markdown", "txt"].contains(&ext.as_str()) {
-            String::from_utf8(octets).map_err(|_| "Le fichier texte doit être en UTF-8.".to_string())?.replace("\r\n", "\n")
-        } else {
-            return Err("Formats acceptés : .md, .txt ou .docx.".into());
-        };
-        if md.trim().is_empty() {
-            return Err("Le fichier ne contient pas de texte.".into());
-        }
+        let md = texte_importe(&nom, octets, c.user.id)?;
         etat.db(Some(c.role()), |db| db.set_param("convention_md", &md))?;
         Ok(format!("« {nom} » importé : vérifiez l'aperçu puis enregistrez."))
     }
@@ -221,6 +204,29 @@ pub async fn importe(State(etat): State<App>, c: Connecte, m: Multipart) -> Resp
         Err(e) => etat.flash(&c.token, e, true),
     }
     Redirect::to("/contrats/modele").into_response()
+}
+
+/// Fichier importé (.md, .txt, .docx) → texte Markdown.
+pub(super) fn texte_importe(nom: &str, octets: Vec<u8>, user: i64) -> Result<String, String> {
+    let ext = std::path::Path::new(nom).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let md = if ext == "docx" {
+        if !documents::ressemble_docx(&octets) {
+            return Err("Ce fichier n'est pas un document Word .docx.".to_string());
+        }
+        let tmp = std::env::temp_dir().join(format!("import-md-{}-{user}.docx", std::process::id()));
+        std::fs::write(&tmp, &octets).map_err(|e| e.to_string())?;
+        let r = convention::depuis_docx(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        r?
+    } else if ["md", "markdown", "txt"].contains(&ext.as_str()) {
+        String::from_utf8(octets).map_err(|_| "Le fichier texte doit être en UTF-8.".to_string())?.replace("\r\n", "\n")
+    } else {
+        return Err("Formats acceptés : .md, .txt ou .docx.".into());
+    };
+    if md.trim().is_empty() {
+        return Err("Le fichier ne contient pas de texte.".into());
+    }
+    Ok(md)
 }
 
 /// Aperçu PDF du texte saisi (non enregistré), sur un devis choisi ou l'exemple fictif.

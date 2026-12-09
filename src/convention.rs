@@ -138,10 +138,13 @@ pub fn analyse(md: &str) -> Vec<Bloc> {
 /// Emplacement de l'image de signature (Paramètres → Logos) : remplacé à la mise en page.
 pub const MARQUE_SIGNATURE: &str = "\u{2063}SIGNATURE\u{2063}";
 
+/// Emplacement du tableau des lignes d'une facture.
+pub const MARQUE_TABLEAU: &str = "\u{2063}TABLEAU\u{2063}";
+
 /// Remplace les repères {{Champ}}, {Champ} et «Champ» ; les repères inconnus restent visibles.
-/// {Signature_Image} devient l'emplacement de l'image de signature.
+/// {Signature_Image} devient l'emplacement de l'image de signature, {Tableau_Facture} celui du tableau d'une facture.
 pub fn remplit(md: &str, valeurs: &BTreeMap<String, String>) -> String {
-    let u = unifie(md).replace("{Signature_Image}", MARQUE_SIGNATURE);
+    let u = unifie(md).replace("{Signature_Image}", MARQUE_SIGNATURE).replace("{Tableau_Facture}", MARQUE_TABLEAU);
     crate::mails::remplace(&u, valeurs)
 }
 
@@ -172,7 +175,7 @@ fn unifie(md: &str) -> String {
 
 /// Repères présents dans un texte (dans l'ordre, sans doublon).
 pub fn reperes(md: &str) -> Vec<String> {
-    let u = unifie(md).replace("{Signature_Image}", "");
+    let u = unifie(md).replace("{Signature_Image}", "").replace("{Tableau_Facture}", "");
     let mut v: Vec<String> = vec![];
     let mut reste = u.as_str();
     while let Some(i) = reste.find('{') {

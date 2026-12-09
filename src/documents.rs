@@ -292,7 +292,12 @@ pub fn export_facture_pdf(d: &Donnees, f: &Facture) -> Result<PathBuf, String> {
         0.0
     };
     let out = dossier_location(d, x).join(format!("{}.pdf", nom_facture(d, f)));
-    crate::pdf::facture_pdf(&out, &d.entete(), f, x, client, d.motif(x.motif_code), &calc, deja)?;
+    if crate::facture_md::active(d) {
+        let texte = crate::convention::remplit(&crate::facture_md::modele(d), &crate::facture_md::valeurs(d, f, x));
+        crate::pdf::facture_md_pdf(&out, &d.entete(), f, x, client, &calc, deja, &crate::convention::analyse(&texte))?;
+    } else {
+        crate::pdf::facture_pdf(&out, &d.entete(), f, x, client, d.motif(x.motif_code), &calc, deja)?;
+    }
     Ok(out)
 }
 
@@ -467,6 +472,25 @@ mod tests {
         x.id = db.save_devis(&x).unwrap();
         let d = Donnees::charge(&db).unwrap();
         (db, d, x)
+    }
+
+    #[test]
+    fn facture_en_texte() {
+        let (mut db, _, x) = donnees();
+        db.role = Some(crate::comptes::Role::Admin);
+        db.set_param("facture_md_active", "1").unwrap();
+        db.set_param("facture_md", "Facture {Numero_Facture} — échéance {Echeance}\n\n{Tableau_Facture}\n\nIBAN : {IBAN}\n").unwrap();
+        let d = Donnees::charge(&db).unwrap();
+        let f = enregistre_facture(&db, &d, &x, "acompte").unwrap();
+        let d = Donnees::charge(&db).unwrap();
+        let p = export_facture_pdf(&d, &f).unwrap();
+        let b = std::fs::read(&p).unwrap();
+        assert!(b.starts_with(b"%PDF"));
+        let v = crate::facture_md::valeurs(&d, &f, &x);
+        assert_eq!(v["Numero_Facture"], f.numero);
+        assert!(v["Montant_Facture"].contains('€') && v.contains_key("Echeance_DE"));
+        let t = crate::convention::remplit(&crate::facture_md::modele(&d), &v);
+        assert!(t.contains(crate::convention::MARQUE_TABLEAU) && !t.contains("{Tableau_Facture}"));
     }
 
     #[test]

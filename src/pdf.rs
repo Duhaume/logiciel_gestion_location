@@ -540,6 +540,62 @@ pub fn facture_pdf(
             y = p.para(18.0, y, 174.0, 9.0, false, l.trim());
         }
     }
+    y = tableau_facture(&p, e, f, d, calc, deja_facture, y);
+    y += 14.0;
+    p.text(18.0, y, 9.5, true, "Règlement / Zahlung");
+    y += 5.0;
+    let mut pay = vec![t
+        .texte_reglement
+        .replace("{echeance_de}", &pricing::date_de(f.echeance))
+        .replace("{echeance}", &pricing::date_fr(f.echeance))
+        .replace("{numero}", &f.numero)
+        .replace("{montant}", &pricing::euros(f.montant))];
+    if t.banque {
+        if !e.banque.is_empty() {
+            pay.push(format!("Banque / Bank : {}", e.banque));
+        }
+        if !e.iban.is_empty() {
+            pay.push(format!("IBAN : {}", e.iban));
+        }
+        if !e.bic.is_empty() {
+            pay.push(format!("BIC : {}", e.bic));
+        }
+    }
+    for l in pay {
+        y = p.para(18.0, y, 174.0, 9.0, false, &l);
+        y += 0.5;
+    }
+    if f.statut == "payee" {
+        y += 4.0;
+        p.color(c(0.1, 0.5, 0.2));
+        p.text(18.0, y, 11.0, true, &format!(
+            "PAYÉE / BEZAHLT {}",
+            f.date_paiement.map(pricing::date_fr).unwrap_or_default()
+        ));
+        p.color(c(0.0, 0.0, 0.0));
+        y += 4.0;
+    }
+    if t.tva && !e.mention_tva.is_empty() {
+        y = p.para(18.0, y + 6.0, 174.0, 8.5, true, &e.mention_tva);
+    }
+    if !t.conclusion_facture.trim().is_empty() {
+        y += 6.0;
+        for l in t.conclusion_facture.lines().filter(|l| !l.trim().is_empty()) {
+            if y > 266.0 {
+                break;
+            }
+            y = p.para(18.0, y, 174.0, 9.0, false, l.trim());
+        }
+    }
+    pied(&p, e);
+    save(doc, out)
+}
+
+/// Tableau des lignes d'une facture (désignation, montants, total) et cadre « À payer », à partir de `y`.
+/// Renvoie la position sous le cadre.
+fn tableau_facture(p: &P, e: &Entete, f: &Facture, d: &Devis, calc: &Calcul, deja_facture: f64, y0: f32) -> f32 {
+    let t = &e.trame;
+    let mut y = y0;
     y += 6.0;
     p.rect(18.0, y - 4.5, 174.0, 7.0, rgb(t.fond_titres));
     p.text(20.0, y, 9.0, true, "Désignation / Bezeichnung");
@@ -595,54 +651,35 @@ pub fn facture_pdf(
     p.text(112.0, y, 10.5, true, "À payer / Zu zahlen");
     p.text_right(190.0, y, 11.5, true, &pricing::euros(f.montant));
     p.color(c(0.0, 0.0, 0.0));
-    y += 14.0;
-    p.text(18.0, y, 9.5, true, "Règlement / Zahlung");
-    y += 5.0;
-    let mut pay = vec![t
-        .texte_reglement
-        .replace("{echeance_de}", &pricing::date_de(f.echeance))
-        .replace("{echeance}", &pricing::date_fr(f.echeance))
-        .replace("{numero}", &f.numero)
-        .replace("{montant}", &pricing::euros(f.montant))];
-    if t.banque {
-        if !e.banque.is_empty() {
-            pay.push(format!("Banque / Bank : {}", e.banque));
+    y
+}
+
+/// Hauteur approximative du tableau d'une facture (pour ne pas le couper en bas de page).
+fn hauteur_tableau_facture(f: &Facture, d: &Devis, calc: &Calcul) -> f32 {
+    if f.genre == "acompte" {
+        40.0
+    } else {
+        let nb_forfait = calc.lignes.len().saturating_sub(d.lignes.len());
+        45.0 + nb_forfait as f32 * 4.2 + d.lignes.len() as f32 * 5.9
+    }
+}
+
+/// Facture en texte (Markdown) : en-tête, adresses, puis le texte ; {Tableau_Facture} place le tableau des lignes.
+#[allow(clippy::too_many_arguments)]
+pub fn facture_md_pdf(out: &Path, e: &Entete, f: &Facture, d: &Devis, client: &Client, calc: &Calcul, deja_facture: f64, blocs: &[Bloc]) -> Result<(), String> {
+    let titre = e.trame.titre_facture.clone();
+    let h = hauteur_tableau_facture(f, d, calc);
+    let dessine = |p: &P, y: f32| -> f32 {
+        let mut y = tableau_facture(p, e, f, d, calc, deja_facture, y + 2.0);
+        if f.statut == "payee" {
+            y += 8.0;
+            p.color(c(0.1, 0.5, 0.2));
+            p.text(18.0, y, 11.0, true, &format!("PAYÉE / BEZAHLT {}", f.date_paiement.map(pricing::date_fr).unwrap_or_default()));
+            p.color(c(0.0, 0.0, 0.0));
         }
-        if !e.iban.is_empty() {
-            pay.push(format!("IBAN : {}", e.iban));
-        }
-        if !e.bic.is_empty() {
-            pay.push(format!("BIC : {}", e.bic));
-        }
-    }
-    for l in pay {
-        y = p.para(18.0, y, 174.0, 9.0, false, &l);
-        y += 0.5;
-    }
-    if f.statut == "payee" {
-        y += 4.0;
-        p.color(c(0.1, 0.5, 0.2));
-        p.text(18.0, y, 11.0, true, &format!(
-            "PAYÉE / BEZAHLT {}",
-            f.date_paiement.map(pricing::date_fr).unwrap_or_default()
-        ));
-        p.color(c(0.0, 0.0, 0.0));
-        y += 4.0;
-    }
-    if t.tva && !e.mention_tva.is_empty() {
-        y = p.para(18.0, y + 6.0, 174.0, 8.5, true, &e.mention_tva);
-    }
-    if !t.conclusion_facture.trim().is_empty() {
-        y += 6.0;
-        for l in t.conclusion_facture.lines().filter(|l| !l.trim().is_empty()) {
-            if y > 266.0 {
-                break;
-            }
-            y = p.para(18.0, y, 174.0, 9.0, false, l.trim());
-        }
-    }
-    pied(&p, e);
-    save(doc, out)
+        y + 6.0
+    };
+    document_md(out, e, &titre, &f.numero, f.date_facture, client, blocs, true, Some((&dessine, h)))
 }
 
 // ================================================================== convention (texte Markdown)
@@ -654,8 +691,12 @@ const HAUT_SIGNATURE: f32 = 16.0;
 
 /// Paragraphe ou cellule réduit au champ {Signature_Image}.
 fn est_signature(m: &[Morceau]) -> bool {
+    est_marque(m, crate::convention::MARQUE_SIGNATURE)
+}
+
+fn est_marque(m: &[Morceau], marque: &str) -> bool {
     let t: String = m.iter().map(|x| x.texte.as_str()).collect();
-    t.trim() == crate::convention::MARQUE_SIGNATURE
+    t.trim() == marque
 }
 
 /// Bas de la zone de texte (au-dessus du pied de page).
@@ -762,6 +803,14 @@ fn ecrit_riche(pg: &mut Pages, x: f32, largeur: f32, size: f32, morceaux: &[Morc
 /// Convention mise en page avec la trame : en-tête, blocs adresse (option), texte Markdown, pied de page.
 #[allow(clippy::too_many_arguments)]
 pub fn convention_pdf(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::NaiveDate, client: &Client, blocs: &[Bloc], adresses: bool) -> Result<(), String> {
+    document_md(out, e, titre, numero, jour, client, blocs, adresses, None)
+}
+
+/// Bloc dessiné par l'appelant (tableau d'une facture) : fonction (page, y) → y, et sa hauteur estimée.
+type Special<'a> = Option<(&'a dyn Fn(&P, f32) -> f32, f32)>;
+
+#[allow(clippy::too_many_arguments)]
+fn document_md(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::NaiveDate, client: &Client, blocs: &[Bloc], adresses: bool, special: Special) -> Result<(), String> {
     let t = &e.trame;
     let (doc, p) = new_doc(&format!("{titre} {numero}"), t)?;
     bandeau(&p, e, titre, numero, &format!("{}, le {}", e.ville, pricing::date_fr(jour)));
@@ -787,6 +836,12 @@ pub fn convention_pdf(out: &Path, e: &Entete, titre: &str, numero: &str, jour: c
                 pg.y += 1.5;
                 precedent_titre = true;
                 continue;
+            }
+            Bloc::Para(m) if est_marque(m, crate::convention::MARQUE_TABLEAU) => {
+                if let Some((dessine, h)) = special {
+                    pg.place(h);
+                    pg.y = dessine(&pg.p, pg.y);
+                }
             }
             Bloc::Para(m) if est_signature(m) => {
                 pg.place(HAUT_SIGNATURE + 2.0);

@@ -43,6 +43,9 @@ pub async fn liste(State(etat): State<App>, c: Connecte, Query(q): Query<Filtre>
         "Factures",
         html! {
             (titre("Factures", "Acomptes, soldes et encaissements. Une facture se crée depuis la fiche d'un devis."))
+            @if c.role() == crate::comptes::Role::Admin {
+                p { a.bouton.petit href="/factures/modele" { "✎ Modèle de facture (texte / Markdown)" } }
+            }
             (telechargement(q.dl.as_deref()))
             div.cartes {
                 div.chiffre { small { "Facturé" } strong.rouge { (euros(total)) } }

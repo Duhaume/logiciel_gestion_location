@@ -9,6 +9,7 @@ mod champs;
 mod contrats;
 mod convention;
 mod devis;
+mod facture_md;
 mod factures;
 mod lots;
 mod mailing;
@@ -133,6 +134,10 @@ pub fn routes(etat: App) -> Router {
         .route("/factures/{id}/word", get(factures::word).post(factures::remplace_word))
         .route("/factures/{id}/statut", post(factures::statut))
         .route("/factures/{id}/titre", post(factures::reference_tit))
+        .route("/factures/modele", get(facture_md::ecran).post(facture_md::enregistre))
+        .route("/factures/modele/apercu", post(facture_md::apercu))
+        .route("/factures/modele/import", post(facture_md::importe))
+        .route("/factures/modele/defaut", post(facture_md::defaut))
         .route("/documents/{id}", get(factures::document))
         .route("/modeles/{cle}", post(contrats::envoie_modele))
         .route("/contrats", get(contrats::ecran))

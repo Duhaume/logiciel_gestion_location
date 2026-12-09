@@ -112,6 +112,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                             h3 { "Modèles Word" }
                             input type="hidden" name="factures_option" value="1";
                             label.case { input type="checkbox" name="factures_pdf_integre" value="1" checked[d.p("factures_pdf_integre") == "1"]; "Créer les factures avec cette mise en page, sans les modèles Word" }
+                            p.aide { "Le texte des factures peut aussi être réglé en Markdown : " a href="/factures/modele" { "modèle de facture" } "." }
                             p.aide { "Sinon, les factures suivent les modèles Word choisis dans Paramètres et cette trame ne sert qu'aux devis." }
                         }
                     }
