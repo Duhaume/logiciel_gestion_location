@@ -867,13 +867,13 @@ impl Db {
             .map_err(e)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(e)
     }
-    /// Numéro de facture tiré du numéro du devis : acompte « -A », solde « -S », facture totale = numéro du devis.
+    /// Numéro de facture tiré du numéro du devis : acompte « -A », solde « -S », facture totale « -T ».
     /// Si ce numéro existe déjà (facture annulée puis refaite), on ajoute « -2 », « -3 »…
     pub fn numero_facture_devis(&self, devis: &str, genre: &str) -> String {
         let base = match genre {
             "acompte" => format!("{devis}-A"),
             "solde" => format!("{devis}-S"),
-            _ => devis.to_string(),
+            _ => format!("{devis}-T"),
         };
         let existe = |n: &str| self.conn.query_row("SELECT COUNT(*) FROM factures WHERE numero=?1", params![n], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0;
         if !existe(&base) {
@@ -1159,6 +1159,6 @@ mod tests_numero_facture {
         let db = super::Db::memory().unwrap();
         assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "acompte"), "SMJB-1-46356-12-A");
         assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "solde"), "SMJB-1-46356-12-S");
-        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "totale"), "SMJB-1-46356-12");
+        assert_eq!(db.numero_facture_devis("SMJB-1-46356-12", "totale"), "SMJB-1-46356-12-T");
     }
 }
