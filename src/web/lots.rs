@@ -161,15 +161,29 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(f): Query<Filtres
                 }
                 div.carte {
                     h3 { "2. Que créer pour chaque devis coché ?" }
-                    label.case { input type="checkbox" name="contrat" value="1" checked; "Contrat (convention remplie depuis le modèle Word)" }
+                    label.case { input type="checkbox" name="contrat" value="1" checked; "Contrat (convention)" }
+                    @let texte = documents::convention_integree(&d);
+                    div.barre {
+                        span.gris { "Format du contrat :" }
+                        label.case { input type="radio" name="format_contrat" value="md" checked[texte]; "Texte (Markdown) → PDF" }
+                        label.case { input type="radio" name="format_contrat" value="word" checked[!texte]; "Modèle Word" }
+                        label.case { input type="checkbox" name="pdf" value="1" checked; "(Word : archiver aussi en PDF)" }
+                    }
                     div.barre {
                         span { "Facture :" }
                         @for (k, t) in [("", "aucune"), ("acompte", "d'acompte"), ("solde", "de solde"), ("totale", "totale")] {
                             label.case { input type="radio" name="facture" value=(k) checked[k == "acompte"]; (t) }
                         }
                     }
-                    label.case { input type="checkbox" name="pdf" value="1" checked; "Archiver aussi les contrats en PDF" }
-                    p.aide { "Les documents sont rangés par année dans Documents/Contrats et Documents/Factures. Les devis déjà facturés ou sans montant sont signalés et passés." }
+                    @if documents::modele_facture_word(&d, "acompte") || documents::modele_facture_word(&d, "solde") {
+                        @let integre = d.p("factures_pdf_integre") == "1";
+                        div.barre {
+                            span.gris { "Format des factures :" }
+                            label.case { input type="radio" name="format_facture" value="logiciel" checked[integre]; "Facture du logiciel (PDF)" }
+                            label.case { input type="radio" name="format_facture" value="word" checked[!integre]; "Modèle Word (+ PDF)" }
+                        }
+                    }
+                    p.aide { "Les documents sont rangés dans le dossier de chaque location. Les devis déjà facturés ou sans montant sont signalés et passés." }
                 }
                 div.actions { button.principal type="submit" disabled[en_cours] { "Créer pour les devis cochés" } }
             }
@@ -186,6 +200,10 @@ pub struct FormLot {
     #[serde(default)]
     facture: String,
     pdf: Option<String>,
+    #[serde(default)]
+    format_contrat: String,
+    #[serde(default)]
+    format_facture: String,
 }
 
 pub async fn lance(State(etat): State<App>, c: Connecte, axum_extra::extract::Form(f): axum_extra::extract::Form<FormLot>) -> Response {
@@ -193,13 +211,23 @@ pub async fn lance(State(etat): State<App>, c: Connecte, axum_extra::extract::Fo
         return r;
     }
     let contrat = f.contrat.is_some();
+    let texte = match f.format_contrat.as_str() {
+        "md" => true,
+        "word" => false,
+        _ => etat.db(None, |db| db.param("convention_integree")).as_deref() == Some("1"),
+    };
+    let word_facture = match f.format_facture.as_str() {
+        "word" => Some(true),
+        "logiciel" => Some(false),
+        _ => None,
+    };
     let genre = if ["acompte", "solde", "totale"].contains(&f.facture.as_str()) { f.facture.clone() } else { String::new() };
     let erreur = if f.devis.is_empty() {
         Some("Cochez au moins un devis.".to_string())
     } else if !contrat && genre.is_empty() {
         Some("Choisissez un contrat et/ou une facture à créer.".into())
     } else if contrat
-        && etat.db(None, |db| db.param("convention_integree")).as_deref() != Some("1")
+        && !texte
         && etat.db(None, |db| db.param("modele_contrat")).unwrap_or_default().trim().is_empty()
     {
         Some("Envoyez d'abord le modèle Word de la convention (page Contrats).".into())
@@ -221,7 +249,7 @@ pub async fn lance(State(etat): State<App>, c: Connecte, axum_extra::extract::Fo
         *g = Some(Lot { par, total: f.devis.len(), fait: 0, journal: vec![], arret: false, fini: false });
     }
     let (e2, role, ids, pdf) = (etat.clone(), c.role(), f.devis.clone(), f.pdf.is_some());
-    tokio::task::spawn_blocking(move || traite(&e2, role, &ids, contrat, &genre, pdf));
+    tokio::task::spawn_blocking(move || traite(&e2, role, &ids, contrat, &genre, pdf, texte, word_facture));
     Redirect::to("/lots").into_response()
 }
 
@@ -239,7 +267,8 @@ fn note(etat: &App, num: &str, client: &str, ok: bool, m: String) {
 }
 
 /// Traitement du lot (hors du moteur async) : un devis après l'autre.
-fn traite(etat: &App, role: Role, ids: &[i64], contrat: bool, genre: &str, pdf: bool) {
+#[allow(clippy::too_many_arguments)]
+fn traite(etat: &App, role: Role, ids: &[i64], contrat: bool, genre: &str, pdf: bool, texte: bool, word_facture: Option<bool>) {
     for id in ids {
         if etat.lot.lock().map(|g| g.as_ref().map(|l| l.arret).unwrap_or(true)).unwrap_or(true) {
             break;
@@ -248,11 +277,11 @@ fn traite(etat: &App, role: Role, ids: &[i64], contrat: bool, genre: &str, pdf: 
         if let Some(x) = d.devis_by_id(*id) {
             let client = d.client_nom(x.client_id);
             if contrat {
-                let r = documents::genere_contrat(&d, x, &documents::valeurs_contrat(&d, x), pdf).and_then(|cree| {
+                let r = documents::genere_contrat_mode(&d, x, &documents::valeurs_contrat(&d, x), pdf, texte).and_then(|cree| {
                     let k = Contrat {
                         id: 0,
                         devis_id: x.id,
-                        modele: if documents::convention_integree(&d) { "convention intégrée".into() } else { d.p("modele_contrat") },
+                        modele: if texte { "convention intégrée".into() } else { d.p("modele_contrat") },
                         fichier: cree.word.to_string_lossy().to_string(),
                         date_creation: d.today,
                         statut: "genere".into(),
@@ -280,7 +309,7 @@ fn traite(etat: &App, role: Role, ids: &[i64], contrat: bool, genre: &str, pdf: 
                     .db(Some(role), |db| Donnees::charge(db).and_then(|d2| documents::enregistre_facture(db, &d2, d2.devis_by_id(*id).ok_or("devis introuvable")?, genre)))
                     .and_then(|f| {
                         let d3 = etat.db(Some(role), |db| Donnees::charge(db))?;
-                        let (w, p, _) = documents::fichiers_facture(&d3, &f)?;
+                        let (w, p, _) = documents::fichiers_facture_choix(&d3, &f, word_facture)?;
                         let w = w.map(|w| w.to_string_lossy().to_string());
                         etat.db(Some(role), |db| db.set_facture_fichiers(f.id, w.as_deref(), Some(&p.to_string_lossy())))?;
                         Ok(format!("Facture {} {} ({})", genre_facture(genre).to_lowercase(), f.numero, euros(f.montant)))

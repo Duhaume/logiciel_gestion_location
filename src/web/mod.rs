@@ -963,6 +963,20 @@ mod tests_etape3 {
         let (_, _, t) = envoie(&r, get("/lots/etat")).await;
         assert!(t.contains("Résultat") && !t.contains("every 1s"));
 
+        // lot : conventions en texte (Markdown), sans modèle Word
+        let (_, _, t) = envoie(&r, get("/lots")).await;
+        assert!(t.contains("name=\"format_contrat\" value=\"md\""));
+        let corps: String = ids.iter().take(2).map(|i| format!("devis={i}&")).collect::<String>() + "contrat=1&format_contrat=md&facture=";
+        envoie(&r, post("/lots", &corps)).await;
+        for _ in 0..100 {
+            if etat.lot.lock().unwrap().as_ref().map(|l| l.fini).unwrap_or(false) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let ks = etat.db(None, |db| db.contrats().unwrap());
+        assert_eq!(ks.iter().filter(|k| k.modele == "convention intégrée" && k.fichier.ends_with(".pdf")).count(), 2, "{ks:?}");
+
         // compte en consultation : pas de lot ni de charge
         let (_, h, _) = envoie(&r, login("lecteur", "Lecture#2026")).await;
         let cl = h.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();

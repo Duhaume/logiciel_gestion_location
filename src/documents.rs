@@ -398,10 +398,6 @@ pub struct ContratCree {
 }
 
 /// Crée la convention Word (et le PDF si demandé) depuis le modèle. L'enregistrement en base se fait à part.
-pub fn genere_contrat(d: &Donnees, x: &Devis, valeurs: &BTreeMap<String, String>, pdf: bool) -> Result<ContratCree, String> {
-    genere_contrat_mode(d, x, valeurs, pdf, convention_integree(d))
-}
-
 pub fn genere_contrat_mode(d: &Donnees, x: &Devis, valeurs: &BTreeMap<String, String>, pdf: bool, texte: bool) -> Result<ContratCree, String> {
     if texte {
         return convention_integree_pdf(d, x, valeurs);
