@@ -180,6 +180,7 @@ pub fn routes(etat: App) -> Router {
         .route("/parametres/sauvegardes/restaurer", post(reglages::restaure_serveur))
         .route("/parametres/restaurer", post(reglages::restaure_envoi))
         .route("/parametres/cloture", post(reglages::cloture))
+        .route("/parametres/formats", post(reglages::enregistre_formats))
         .route("/parametres/ressources", post(reglages::enregistre_ressource))
         .route("/parametres/ressources/{id}", get(reglages::voir_ressource))
         .route("/parametres/ressources/{id}/supprimer", post(reglages::supprime_ressource))
@@ -962,6 +963,14 @@ mod tests_etape3 {
         assert_eq!(ok, ids.len(), "un solde par devis accepté");
         let (_, _, t) = envoie(&r, get("/lots/etat")).await;
         assert!(t.contains("Résultat") && !t.contains("every 1s"));
+
+        // préférences de format (Paramètres)
+        envoie(&r, post("/parametres/formats", "contrat=md&facture=fixe")).await;
+        assert_eq!(etat.db(None, |db| (db.param("convention_integree").unwrap(), db.param("factures_pdf_integre").unwrap(), db.param("facture_md_active").unwrap())), ("1".into(), "1".into(), "0".into()));
+        let (_, _, t) = envoie(&r, get("/parametres")).await;
+        assert!(t.contains("name=\"contrat\" value=\"md\" checked") && t.contains("name=\"facture\" value=\"fixe\" checked"));
+        envoie(&r, post("/parametres/formats", "contrat=word&facture=word")).await;
+        assert_eq!(etat.db(None, |db| (db.param("convention_integree").unwrap(), db.param("factures_pdf_integre").unwrap())), ("0".into(), "0".into()));
 
         // lot : conventions en texte (Markdown), sans modèle Word
         let (_, _, t) = envoie(&r, get("/lots")).await;

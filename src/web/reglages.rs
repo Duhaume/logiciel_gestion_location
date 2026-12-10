@@ -383,6 +383,7 @@ pub async fn parametres(State(etat): State<App>, c: Connecte) -> Response {
                 p.gris { "Documents créés rangés dans : " span.mono { (d.p("dossier_documents")) } }
             }
             (super::mails::carte_reglages(&d))
+            (carte_formats(&d))
             (carte_ressources(&d))
             (super::calendrier::carte_jours(&etat.db(None, |db| db.jours_speciaux()).unwrap_or_default(), d.today))
             div.carte #sauvegardes {
@@ -529,6 +530,66 @@ pub async fn sauvegarde(State(etat): State<App>, c: Connecte) -> Response {
         }
         Err(e) => resultat(&etat, &c, Err(e), "/parametres"),
     }
+}
+
+/// Carte « Format des documents » : préférence par défaut pour les contrats et les factures.
+fn carte_formats(d: &Donnees) -> maud::Markup {
+    let contrat_md = d.p("convention_integree") == "1";
+    let facture = if d.p("factures_pdf_integre") != "1" { "word" } else if d.p("facture_md_active") == "1" { "md" } else { "fixe" };
+    html! {
+        div.carte #formats {
+            h3 { "Format des documents (par défaut)" }
+            p.gris { "Format proposé d'office à la création ; il reste modifiable au cas par cas (fiche du devis, Contrats, Créer en lot)." }
+            form method="post" action="/parametres/formats" {
+                div.barre {
+                    strong { "Contrats : " }
+                    label.case { input type="radio" name="contrat" value="md" checked[contrat_md]; "Texte (Markdown) → PDF" }
+                    label.case { input type="radio" name="contrat" value="word" checked[!contrat_md]; "Modèle Word" }
+                    a.petit href="/contrats/modele" { "modifier le texte" }
+                }
+                div.barre {
+                    strong { "Factures : " }
+                    label.case { input type="radio" name="facture" value="md" checked[facture == "md"]; "Texte (Markdown) → PDF" }
+                    label.case { input type="radio" name="facture" value="fixe" checked[facture == "fixe"]; "Mise en page fixe → PDF" }
+                    label.case { input type="radio" name="facture" value="word" checked[facture == "word"]; "Modèle Word (+ PDF)" }
+                    a.petit href="/factures/modele" { "modifier le texte" }
+                }
+                button.principal type="submit" { "Enregistrer" }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct FormFormats {
+    #[serde(default)]
+    contrat: String,
+    #[serde(default)]
+    facture: String,
+}
+
+pub async fn enregistre_formats(State(etat): State<App>, c: Connecte, Form(f): Form<FormFormats>) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    let r = etat.db(Some(c.role()), |db| {
+        db.admin()?;
+        db.set_param("convention_integree", if f.contrat == "md" { "1" } else { "0" })?;
+        match f.facture.as_str() {
+            "md" => {
+                db.set_param("factures_pdf_integre", "1")?;
+                db.set_param("facture_md_active", "1")?;
+            }
+            "fixe" => {
+                db.set_param("factures_pdf_integre", "1")?;
+                db.set_param("facture_md_active", "0")?;
+            }
+            // Word par défaut ; « Facture du logiciel » à la création garde le texte ou la mise en page fixe
+            _ => db.set_param("factures_pdf_integre", "0")?,
+        }
+        Ok("Formats par défaut enregistrés.".to_string())
+    });
+    resultat(&etat, &c, r, "/parametres#formats")
 }
 
 /// Carte « Ressources pour les mails » : fichiers à joindre (fiche technique par langue, to-do, plan de salle…).
