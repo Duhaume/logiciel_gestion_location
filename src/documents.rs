@@ -364,8 +364,9 @@ pub fn titre_convention(d: &Donnees) -> String {
     if t.trim().is_empty() { "Convention / Vereinbarung".into() } else { t.trim().to_string() }
 }
 
-pub fn prepare_contrat(d: &Donnees, x: &Devis) -> PrepaContrat {
-    if convention_integree(d) {
+/// `texte` : convention en Markdown (vrai) ou modèle Word (faux).
+pub fn prepare_contrat_mode(d: &Donnees, x: &Devis, texte: bool) -> PrepaContrat {
+    if texte {
         let champs = crate::convention::reperes(&crate::convention::modele(&d.params));
         let mut valeurs = valeurs_contrat(d, x);
         for c in &champs {
@@ -398,7 +399,11 @@ pub struct ContratCree {
 
 /// Crée la convention Word (et le PDF si demandé) depuis le modèle. L'enregistrement en base se fait à part.
 pub fn genere_contrat(d: &Donnees, x: &Devis, valeurs: &BTreeMap<String, String>, pdf: bool) -> Result<ContratCree, String> {
-    if convention_integree(d) {
+    genere_contrat_mode(d, x, valeurs, pdf, convention_integree(d))
+}
+
+pub fn genere_contrat_mode(d: &Donnees, x: &Devis, valeurs: &BTreeMap<String, String>, pdf: bool, texte: bool) -> Result<ContratCree, String> {
+    if texte {
         return convention_integree_pdf(d, x, valeurs);
     }
     let modele = d.p("modele_contrat");

@@ -23,6 +23,8 @@ fn charge(etat: &App, c: &Connecte) -> Result<Donnees, Response> {
 pub struct Choix {
     devis: Option<i64>,
     dl: Option<String>,
+    /// « md » (texte) ou « word » ; absent : réglage du modèle de convention
+    format: Option<String>,
 }
 
 pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>) -> Response {
@@ -34,7 +36,12 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
     let choisi = q.devis.and_then(|id| d.devis_by_id(id));
     let mut proposes: Vec<_> = d.devis.iter().filter(|x| x.statut == "accepte" || x.statut == "envoye" || Some(x.id) == q.devis).collect();
     proposes.sort_by_key(|x| std::cmp::Reverse(x.premier_jour().unwrap_or(x.date_devis)));
-    let prepa = choisi.map(|x| documents::prepare_contrat(&d, x));
+    let texte = match q.format.as_deref() {
+        Some("md") => true,
+        Some("word") => false,
+        _ => documents::convention_integree(&d),
+    };
+    let prepa = choisi.map(|x| documents::prepare_contrat_mode(&d, x, texte));
     page(
         &etat,
         &c,
@@ -66,7 +73,13 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                 @let _ = cles.sort_by_key(|k| (!utilises.contains(&docx::norm(k)), (*k).clone()));
                 div.carte {
                     h3 { "Convention pour " span.mono { (x.numero) } " — " (d.client_nom(x.client_id)) }
-                    @if documents::convention_integree(&d) {
+                    form.barre.format-facture method="get" action="/contrats" {
+                        input type="hidden" name="devis" value=(x.id);
+                        span.gris { "Format : " }
+                        label.case { input type="radio" name="format" value="md" checked[texte] onchange="this.form.submit()"; "Texte (Markdown) → PDF" }
+                        label.case { input type="radio" name="format" value="word" checked[!texte] onchange="this.form.submit()"; "Modèle Word" }
+                    }
+                    @if texte {
                         div.ligne-modele { span { strong { "Modèle : " } "convention intégrée (texte)" }
                             @if c.role() == crate::comptes::Role::Admin { a.bouton.petit href="/contrats/modele" { "Modifier le texte" } } }
                     } @else {
@@ -76,7 +89,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                             @else { (std::path::Path::new(&p.modele).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()) }
                         }
                         form method="post" action="/modeles/modele_contrat" enctype="multipart/form-data" {
-                            input type="hidden" name="retour" value={ "/contrats?devis=" (x.id) };
+                            input type="hidden" name="retour" value={ "/contrats?format=word&devis=" (x.id) };
                             input type="file" name="fichier" accept=".docx,.doc" required;
                             button.petit type="submit" { "Envoyer un autre modèle" }
                         }
@@ -92,6 +105,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                     }
                     form method="post" action="/contrats/generer" {
                         input type="hidden" name="devis_id" value=(x.id);
+                        input type="hidden" name="format" value=(if texte { "md" } else { "word" });
                         h3 { "Valeurs (modifiables avant génération)" }
                         div.valeurs {
                             @for k in &cles {
@@ -104,7 +118,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                             }
                         }
                         div.actions {
-                            @if !documents::convention_integree(&d) {
+                            @if !texte {
                                 label.case { input type="checkbox" name="pdf" value="1" checked; "Archiver aussi en PDF" }
                             }
                             button.principal type="submit" disabled[p.modele.is_empty()] { "Générer le contrat" }
@@ -180,11 +194,16 @@ pub async fn genere(State(etat): State<App>, c: Connecte, axum_extra::extract::F
         let d = etat.db(Some(c.role()), |db| Donnees::charge(db))?;
         let x = d.devis_by_id(f.devis_id).ok_or("Ce devis n'existe plus.")?;
         let valeurs: BTreeMap<String, String> = f.cle.iter().cloned().zip(f.valeur.iter().cloned()).collect();
-        let cree = documents::genere_contrat(&d, x, &valeurs, f.pdf.is_some())?;
+        let texte = match f.format.as_str() {
+            "md" => true,
+            "word" => false,
+            _ => documents::convention_integree(&d),
+        };
+        let cree = documents::genere_contrat_mode(&d, x, &valeurs, f.pdf.is_some(), texte)?;
         let k = Contrat {
             id: 0,
             devis_id: x.id,
-            modele: if documents::convention_integree(&d) { "convention intégrée".into() } else { d.p("modele_contrat") },
+            modele: if texte { "convention intégrée".into() } else { d.p("modele_contrat") },
             fichier: cree.word.to_string_lossy().to_string(),
             date_creation: d.today,
             statut: "genere".into(),
@@ -225,6 +244,8 @@ pub struct FormGenere {
     #[serde(default)]
     valeur: Vec<String>,
     pdf: Option<String>,
+    #[serde(default)]
+    format: String,
 }
 
 fn trouve(d: &Donnees, id: i64) -> Option<Contrat> {

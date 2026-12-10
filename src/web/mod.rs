@@ -857,6 +857,14 @@ mod tests_etape2 {
         assert_eq!(st, StatusCode::SEE_OTHER);
         assert!(h.get(header::LOCATION).unwrap().to_str().unwrap().contains("/contrats?dl=/contrats/"));
         let k = etat.db(None, |db| db.contrats().unwrap().into_iter().find(|k| k.devis_id == x.id).unwrap());
+        // choix du format sur la page : texte (Markdown) même si le réglage par défaut est Word
+        let (_, _, b) = envoie(&r, get(&format!("/contrats?devis={}&format=md", x.id))).await;
+        let t = texte(&b);
+        assert!(t.contains("value=\"md\" checked") && t.contains("convention intégrée (texte)") && !t.contains("Archiver aussi en PDF"));
+        envoie(&r, post("/contrats/generer", &format!("devis_id={}&format=md&cle=Asso&valeur=Cie+Texte", x.id))).await;
+        let km = etat.db(None, |db| db.contrats().unwrap().into_iter().filter(|k| k.devis_id == x.id).max_by_key(|k| k.id).unwrap());
+        assert!(km.fichier.ends_with(".pdf") && km.modele == "convention intégrée", "{km:?}");
+        assert!(etat.db(None, |db| db.param("convention_integree").unwrap_or_default()) != "1", "le réglage par défaut ne change pas");
         let (_, _, word) = envoie(&r, get(&format!("/contrats/{}/word", k.id))).await;
         assert!(crate::documents::ressemble_docx(&word));
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(word)).unwrap();
