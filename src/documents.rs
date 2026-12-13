@@ -215,32 +215,70 @@ pub fn valeurs_facture(d: &Donnees, f: &Facture, x: &Devis) -> BTreeMap<String, 
 }
 
 /// Montant d'une nouvelle facture d'un genre donné, ou la raison pour laquelle on ne peut pas la créer.
+#[cfg(test)]
 pub fn montant_facture(d: &Donnees, x: &Devis, genre: &str) -> Result<f64, String> {
+    plan_facture(d, x, genre).map(|p| p.montant)
+}
+
+/// Ce que produira un clic sur « Facture d'acompte / de solde / totale ».
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanFacture {
+    /// type réellement créé
+    pub genre: String,
+    pub montant: f64,
+    /// acomptes émis mais pas payés, annulés et remplacés par cette facture
+    pub annule: Vec<i64>,
+}
+
+/// Règles :
+/// - acompte : une seule facture d'acompte ;
+/// - solde ou totale **sans acompte payé** : facture totale du montant complet ; un acompte émis non payé est annulé ;
+/// - solde ou totale **avec acompte payé** : facture de solde (total − acompte payé).
+pub fn plan_facture(d: &Donnees, x: &Devis, genre: &str) -> Result<PlanFacture, String> {
     let calc = d.calc(x);
-    let deja_acompte = d.facture_sum(x.id, Some("acompte"));
-    let deja = d.facture_sum(x.id, None);
-    let montant = match genre {
-        "acompte" => calc.acompte,
-        "solde" => calc.total - deja_acompte,
-        "totale" => calc.total,
+    let acomptes: Vec<&Facture> = d.factures.iter().filter(|f| f.devis_id == x.id && f.genre == "acompte" && f.statut != "annulee").collect();
+    let acompte_paye: f64 = acomptes.iter().filter(|f| f.statut == "payee").map(|f| f.montant).sum();
+    let plan = match genre {
+        "acompte" => {
+            if let Some(a) = acomptes.first() {
+                return Err(format!("Acompte déjà facturé ({}).", euros(a.montant)));
+            }
+            PlanFacture { genre: "acompte".into(), montant: calc.acompte, annule: vec![] }
+        }
+        "solde" | "totale" => {
+            if acompte_paye > 0.0 {
+                PlanFacture { genre: "solde".into(), montant: calc.total - acompte_paye, annule: vec![] }
+            } else {
+                let annule = acomptes.iter().filter(|f| f.statut == "emise").map(|f| f.id).collect();
+                PlanFacture { genre: "totale".into(), montant: calc.total, annule }
+            }
+        }
         _ => return Err("Type de facture inconnu.".into()),
     };
-    if montant <= 0.01 {
+    if plan.montant <= 0.01 {
         return Err("Rien à facturer (montant nul ou déjà facturé).".into());
     }
-    if genre == "acompte" && deja_acompte > 0.0 {
-        return Err(format!("Acompte déjà facturé ({}).", euros(deja_acompte)));
-    }
-    if deja + montant > calc.total + 0.01 {
+    // déjà facturé, sans compter les acomptes qui seront annulés
+    let deja: f64 = d.factures.iter().filter(|f| f.devis_id == x.id && f.statut != "annulee" && !plan.annule.contains(&f.id)).map(|f| f.montant).sum();
+    if deja + plan.montant > calc.total + 0.01 {
         return Err(format!("Déjà facturé {} sur {} : annulez une facture avant d'en créer une autre.", euros(deja), euros(calc.total)));
     }
-    Ok(pricing::arrondi(montant))
+    Ok(PlanFacture { montant: pricing::arrondi(plan.montant), ..plan })
 }
 
 /// Enregistre une nouvelle facture (sans ses fichiers). À appeler avec la base verrouillée.
 pub fn enregistre_facture(db: &Db, d: &Donnees, x: &Devis, genre: &str) -> Result<Facture, String> {
     db.ecrire()?;
-    let montant = montant_facture(d, x, genre)?;
+    let plan = plan_facture(d, x, genre)?;
+    let montant = plan.montant;
+    let genre = plan.genre.as_str();
+    let mut notes = String::new();
+    for id in &plan.annule {
+        db.set_facture_statut(*id, "annulee", None)?;
+        if let Some(a) = d.factures.iter().find(|f| f.id == *id) {
+            notes = format!("Remplace l'acompte {} non payé (annulé).", a.numero);
+        }
+    }
     let mut f = Facture {
         id: 0,
         numero: db.numero_facture_devis(&x.numero, genre),
@@ -251,7 +289,7 @@ pub fn enregistre_facture(db: &Db, d: &Donnees, x: &Devis, genre: &str) -> Resul
         montant,
         statut: "emise".into(),
         date_paiement: None,
-        notes: String::new(),
+        notes,
         docx: None,
         pdf: None,
         titre: String::new(),
@@ -568,11 +606,33 @@ mod tests {
         assert_eq!(f.montant, 300.0);
         let d = Donnees::charge(&db).unwrap();
         assert!(montant_facture(&d, &x, "acompte").unwrap_err().contains("déjà facturé"));
-        assert_eq!(montant_facture(&d, &x, "solde").unwrap(), 900.0);
-        assert!(montant_facture(&d, &x, "totale").is_err(), "déjà facturé en partie");
-        enregistre_facture(&db, &d, &x, "solde").unwrap();
+        // acompte émis mais pas payé : « solde » et « totale » donnent une facture totale qui remplace l'acompte
+        let p = plan_facture(&d, &x, "solde").unwrap();
+        assert_eq!((p.genre.as_str(), p.montant, p.annule.clone()), ("totale", 1200.0, vec![f.id]));
+        assert_eq!(plan_facture(&d, &x, "totale").unwrap(), p);
+        // acompte payé : « solde » et « totale » donnent le solde
+        db.set_facture_statut(f.id, "payee", Some(x.date_devis)).unwrap();
+        let d = Donnees::charge(&db).unwrap();
+        let p = plan_facture(&d, &x, "totale").unwrap();
+        assert_eq!((p.genre.as_str(), p.montant), ("solde", 900.0));
+        let s = enregistre_facture(&db, &d, &x, "solde").unwrap();
+        assert_eq!(s.numero, format!("{}-S", x.numero));
         let d = Donnees::charge(&db).unwrap();
         assert!(montant_facture(&d, &x, "solde").is_err(), "tout est facturé");
+    }
+
+    #[test]
+    fn totale_remplace_l_acompte_non_paye() {
+        let (db, d, x) = donnees();
+        let a = enregistre_facture(&db, &d, &x, "acompte").unwrap();
+        let d = Donnees::charge(&db).unwrap();
+        let t = enregistre_facture(&db, &d, &x, "solde").unwrap();
+        assert_eq!((t.genre.as_str(), t.montant), ("totale", 1200.0));
+        assert_eq!(t.numero, format!("{}-T", x.numero));
+        assert!(t.notes.contains(&a.numero));
+        let d = Donnees::charge(&db).unwrap();
+        assert_eq!(d.factures.iter().find(|f| f.id == a.id).unwrap().statut, "annulee");
+        assert!(montant_facture(&d, &x, "totale").is_err(), "tout est facturé");
     }
 
     #[test]

@@ -695,7 +695,7 @@ mod tests {
         let (r, etat) = app();
         let c = connecte(&r, crate::demo::LOGIN, crate::demo::MDP).await;
         // ajout d'un jour sans enregistrer (htmx)
-        let base = "id=0&client_id=12&date_devis=2026-12-06&version=1&motif=102&studio=2&foyer=0&reunion=0&technicien=0&surtaxe=0&remise=0&statut=accepte&jour=2027-02-10";
+        let base = "id=0&client_id=12&date_devis=2025-06-15&version=1&motif=102&studio=2&foyer=0&reunion=0&technicien=0&surtaxe=0&remise=0&statut=accepte&jour=2027-02-10";
         let mut req = post("/devis/edition", &c, &format!("{base}&op=ajout_jour"));
         req.headers_mut().insert("hx-request", HeaderValue::from_static("true"));
         let (_, _, corps) = envoie(&r, req).await;
@@ -708,7 +708,7 @@ mod tests {
         assert_eq!(st, StatusCode::SEE_OTHER);
         let id: i64 = h.get(header::LOCATION).unwrap().to_str().unwrap().trim_start_matches("/devis/").parse().unwrap();
         let x = etat.db(None, |db| db.devis_list().unwrap().into_iter().find(|x| x.id == id).unwrap());
-        assert_eq!(x.numero, "SMJB-1-46362-12");
+        assert_eq!(x.numero, "SMJB-1-45823-12", "date indépendante des données de démo");
         assert_eq!(x.total, 2200.0 + 600.5);
         assert!(x.date_signature.is_some(), "accepté : signature datée du jour");
         // PDF téléchargé

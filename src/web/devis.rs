@@ -505,9 +505,18 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                                 }
                                 div.boutons {
                                     @for (genre, libelle) in [("acompte", "Facture d'acompte"), ("solde", "Facture de solde"), ("totale", "Facture totale")] {
-                                        @let m = crate::documents::montant_facture(d, x, genre);
-                                        button.petit type="submit" form="facture" name="genre" value=(genre) disabled[m.is_err()] title=[m.as_ref().err()] {
-                                            (libelle) @if let Ok(v) = m { " (" (euros(v)) ")" }
+                                        @let m = crate::documents::plan_facture(d, x, genre);
+                                        @let note = match &m {
+                                            Err(e) => Some(e.clone()),
+                                            Ok(p) if p.genre != genre => Some(if p.genre == "totale" {
+                                                if p.annule.is_empty() { "Pas d'acompte payé : crée la facture totale.".to_string() } else { "Acompte non payé : il sera annulé et remplacé par la facture totale.".to_string() }
+                                            } else { "Acompte payé : crée la facture de solde.".to_string() }),
+                                            Ok(p) if !p.annule.is_empty() => Some("L'acompte non payé sera annulé et remplacé par cette facture.".to_string()),
+                                            _ => None,
+                                        };
+                                        button.petit type="submit" form="facture" name="genre" value=(genre) disabled[m.is_err()] title=[note]
+                                            onclick=[m.as_ref().ok().filter(|p| !p.annule.is_empty()).map(|_| "return confirm('L\\'acompte non payé sera annulé et remplacé par une facture totale. Continuer ?')")] {
+                                            (libelle) @if let Ok(p) = &m { " (" (euros(p.montant)) @if p.genre != genre { " → " (crate::metier::genre_facture(&p.genre).to_lowercase()) } ")" }
                                         }
                                     }
                                 }
