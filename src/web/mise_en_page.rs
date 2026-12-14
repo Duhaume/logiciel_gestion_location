@@ -15,7 +15,7 @@ use maud::{html, Markup, PreEscaped};
 use std::collections::HashMap;
 
 /// Réglages oui / non : une case décochée n'est pas envoyée par le navigateur.
-const CASES: [&str; 5] = ["trame_bandeau", "trame_nom_etab", "trame_banque", "trame_tva", "trame_pied"];
+const CASES: [&str; 6] = ["trame_bandeau", "trame_nom_etab", "trame_banque", "trame_tva", "trame_pied", "trame_justifie"];
 
 fn refuse(etat: &App, c: &Connecte) -> Option<Response> {
     (c.role() != Role::Admin).then(|| super::erreur(etat, c, "mise-en-page", "Réservé aux administrateurs."))
@@ -108,6 +108,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                         (case("trame_banque", "Coordonnées bancaires (banque, IBAN, BIC)", &v("trame_banque")))
                         (case("trame_tva", "Mention TVA", &v("trame_tva")))
                         (case("trame_pied", "Pied de page (texte, et second logo s'il est en bas)", &v("trame_pied")))
+                        (case("trame_justifie", "Texte justifié (convention, certificats, factures en texte)", &v("trame_justifie")))
                         @if modele_word {
                             h3 { "Modèles Word" }
                             input type="hidden" name="factures_option" value="1";

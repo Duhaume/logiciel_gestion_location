@@ -26,6 +26,8 @@ pub enum Bloc {
     Tableau { lignes: Vec<Vec<Vec<Morceau>>>, entete: bool },
     Ligne,
     SautPage,
+    /// changement d'alignement : « <!-- justifier --> » (vrai) ou « <!-- aligner à gauche --> » (faux)
+    Justifie(bool),
     /// ligne vide supplémentaire (ligne vide en plus, « <br> » ou « \\ » seul sur sa ligne)
     Espace,
 }
@@ -100,6 +102,28 @@ pub fn analyse(md: &str) -> Vec<Bloc> {
                 }
             }
             fin_para(&mut para, &mut blocs);
+            continue;
+        }
+        let directive = l.to_lowercase();
+        if directive == "<!-- justifier -->" || directive == "<!-- justifié -->" {
+            fin_para(&mut para, &mut blocs);
+            blocs.push(Bloc::Justifie(true));
+            continue;
+        }
+        if directive == "<!-- aligner à gauche -->" || directive == "<!-- gauche -->" {
+            fin_para(&mut para, &mut blocs);
+            blocs.push(Bloc::Justifie(false));
+            continue;
+        }
+        let directive = l.to_lowercase();
+        if directive == "<!-- justifier -->" || directive == "<!-- justifié -->" {
+            fin_para(&mut para, &mut blocs);
+            blocs.push(Bloc::Justifie(true));
+            continue;
+        }
+        if directive == "<!-- aligner à gauche -->" || directive == "<!-- gauche -->" {
+            fin_para(&mut para, &mut blocs);
+            blocs.push(Bloc::Justifie(false));
             continue;
         }
         if l == "\\newpage" || l == "\\pagebreak" || l.eq_ignore_ascii_case("<!-- saut de page -->") {
@@ -487,6 +511,7 @@ mod tests {
         assert_eq!(b[5], Bloc::Citation(morceaux("cité")));
         assert_eq!(b[6], Bloc::Ligne);
         assert_eq!(b[7], Bloc::SautPage);
+        assert_eq!(analyse("<!-- justifier -->\nA\n<!-- aligner à gauche -->"), vec![Bloc::Justifie(true), Bloc::Para(morceaux("A")), Bloc::Justifie(false)]);
         let e = analyse("A\n\n\n\nB\n<br>\nC<br>D\n\\\\\nE");
         assert_eq!(e, vec![Bloc::Para(morceaux("A")), Bloc::Espace, Bloc::Espace, Bloc::Para(morceaux("B")), Bloc::Espace, Bloc::Para(morceaux("C")), Bloc::Para(morceaux("D")), Bloc::Espace, Bloc::Para(morceaux("E"))]);
         match &b[8] {

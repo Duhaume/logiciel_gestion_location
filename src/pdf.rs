@@ -57,10 +57,12 @@ pub struct Trame {
     pub banque: bool,
     pub tva: bool,
     pub pied: bool,
+    /// Texte justifié dans les documents en Markdown (convention, certificats, factures texte).
+    pub justifie: bool,
 }
 
 /// Réglages de la trame : (clé, valeur par défaut). Les clés sont enregistrées dans les paramètres.
-pub const TRAME_CLES: [(&str, &str); 18] = [
+pub const TRAME_CLES: [(&str, &str); 19] = [
     ("trame_couleur", "#8c1f29"),
     ("trame_fond_titres", "#ede8e6"),
     ("trame_bandeau", "1"),
@@ -82,6 +84,7 @@ pub const TRAME_CLES: [(&str, &str); 18] = [
     ("trame_banque", "1"),
     ("trame_tva", "1"),
     ("trame_pied", "1"),
+    ("trame_justifie", "0"),
 ];
 
 /// Couleur « #rrggbb » en composantes 0–1.
@@ -122,6 +125,7 @@ impl Trame {
             banque: oui("trame_banque"),
             tva: oui("trame_tva"),
             pied: oui("trame_pied"),
+            justifie: oui("trame_justifie"),
         }
     }
 }
@@ -768,16 +772,31 @@ fn lignes_riches(p: &P, morceaux: &[Morceau], largeur_mm: f32, size: f32, gras_f
     let blanc = p.width(size, false, " ");
     let mut lignes: Vec<Vec<(String, bool, f32)>> = vec![];
     let mut cur: Vec<(String, bool, f32)> = vec![];
+    // pour chaque mot de la ligne en cours : précédé d'un blanc ?
+    let mut blancs: Vec<bool> = vec![];
     let mut x = 0.0;
     for (mot, gras, esp) in jetons {
         let w = p.width(size, gras, &mot);
         let avant = if esp && !cur.is_empty() { blanc } else { 0.0 };
         if !cur.is_empty() && x + avant + w > largeur_mm {
+            // un morceau collé (ponctuation après du **gras**) part à la ligne avec le mot qui le précède
+            let debut_groupe = if esp { cur.len() } else { blancs.iter().rposition(|b| *b).unwrap_or(0) };
+            let mut suite: Vec<(String, bool, f32)> = if debut_groupe > 0 { cur.split_off(debut_groupe) } else { vec![] };
+            blancs.truncate(cur.len());
             lignes.push(std::mem::take(&mut cur));
+            blancs.clear();
             x = 0.0;
-            cur.push((mot, gras, 0.0));
+            for (m, g, _) in suite.drain(..) {
+                let wm = p.width(size, g, &m);
+                cur.push((m, g, x));
+                blancs.push(false);
+                x += wm;
+            }
+            cur.push((mot, gras, x));
+            blancs.push(false);
             x += w;
         } else {
+            blancs.push(esp && !cur.is_empty());
             x += avant;
             cur.push((mot, gras, x));
             x += w;
@@ -795,14 +814,39 @@ fn hauteur_ligne(p: &P, size: f32) -> f32 {
 
 /// Écrit un texte enrichi sur une ou plusieurs lignes (et pages) ; renvoie la hauteur utilisée sur la dernière page.
 fn ecrit_riche(pg: &mut Pages, x: f32, largeur: f32, size: f32, morceaux: &[Morceau], gras: bool) {
+    ecrit_riche_aligne(pg, x, largeur, size, morceaux, gras, false)
+}
+
+/// Comme `ecrit_riche` ; `justifie` : les lignes (sauf la dernière du paragraphe) occupent toute la largeur.
+#[allow(clippy::too_many_arguments)]
+fn ecrit_riche_aligne(pg: &mut Pages, x: f32, largeur: f32, size: f32, morceaux: &[Morceau], gras: bool, justifie: bool) {
     let h = hauteur_ligne(&pg.p, size);
-    for ligne in lignes_riches(&pg.p, morceaux, largeur, size, gras) {
+    let lignes = lignes_riches(&pg.p, morceaux, largeur, size, gras);
+    let n = lignes.len();
+    for (i, ligne) in lignes.into_iter().enumerate() {
         pg.place(h);
-        for (mot, b, dx) in &ligne {
-            pg.p.text(x + dx, pg.y + h * 0.72, size, *b, mot);
+        let decalages = if justifie && i + 1 < n { justification(&pg.p, &ligne, largeur, size) } else { vec![0.0; ligne.len()] };
+        for ((mot, b, dx), plus) in ligne.iter().zip(decalages) {
+            pg.p.text(x + dx + plus, pg.y + h * 0.72, size, *b, mot);
         }
         pg.y += h;
     }
+}
+
+/// Décalage de chaque mot pour justifier une ligne : l'espace restant est réparti entre les mots séparés par un blanc.
+fn justification(p: &P, ligne: &[(String, bool, f32)], largeur: f32, size: f32) -> Vec<f32> {
+    let fins: Vec<f32> = ligne.iter().map(|(m, b, dx)| dx + p.width(size, *b, m)).collect();
+    // mots précédés d'un blanc (pas les morceaux collés, ex. « **gras**, »)
+    let blanc: Vec<bool> = (0..ligne.len()).map(|i| i > 0 && ligne[i].2 > fins[i - 1] + 0.05).collect();
+    let nb = blanc.iter().filter(|b| **b).count();
+    let reste = largeur - fins.last().copied().unwrap_or(largeur);
+    // pas de justification pour une ligne très courte (évite les grands trous)
+    if nb == 0 || reste <= 0.0 || reste > largeur * 0.35 {
+        return vec![0.0; ligne.len()];
+    }
+    let pas = reste / nb as f32;
+    let mut cumul = 0.0;
+    blanc.iter().map(|b| { if *b { cumul += pas; } cumul }).collect()
 }
 
 /// Convention mise en page avec la trame : en-tête, blocs adresse (option), texte Markdown, pied de page.
@@ -827,7 +871,12 @@ fn document_md(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::
     let (x0, largeur) = (18.0, 174.0);
     let mut precedent_titre = false;
     let mut precedent_puce = false;
+    let mut justifie = t.justifie;
     for b in blocs {
+        if let Bloc::Justifie(j) = b {
+            justifie = *j;
+            continue;
+        }
         if precedent_puce && !matches!(b, Bloc::Puce(..)) {
             pg.y += 2.0;
         }
@@ -859,20 +908,20 @@ fn document_md(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::
                 pg.y += HAUT_SIGNATURE + 2.0;
             }
             Bloc::Para(m) => {
-                ecrit_riche(&mut pg, x0, largeur, 9.5, m, false);
+                ecrit_riche_aligne(&mut pg, x0, largeur, 9.5, m, false, justifie);
                 pg.y += 2.2;
             }
             Bloc::Puce(marque, m) => {
                 let h = hauteur_ligne(&pg.p, 9.5);
                 pg.place(h);
                 pg.p.text(x0 + 1.0, pg.y + h * 0.72, 9.5, false, marque);
-                ecrit_riche(&mut pg, x0 + 7.0, largeur - 7.0, 9.5, m, false);
+                ecrit_riche_aligne(&mut pg, x0 + 7.0, largeur - 7.0, 9.5, m, false, justifie);
                 pg.y += 1.0;
             }
             Bloc::Citation(m) => {
                 let debut = pg.y;
                 pg.p.color(c(0.35, 0.35, 0.35));
-                ecrit_riche(&mut pg, x0 + 6.0, largeur - 6.0, 9.5, m, false);
+                ecrit_riche_aligne(&mut pg, x0 + 6.0, largeur - 6.0, 9.5, m, false, justifie);
                 pg.p.color(c(0.0, 0.0, 0.0));
                 if pg.y > debut {
                     pg.p.rect(x0 + 1.0, debut + 0.8, 1.0, pg.y - debut - 0.8, rgb(t.couleur));
@@ -934,6 +983,7 @@ fn document_md(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::
                 pg.y += 5.0;
             }
             Bloc::SautPage => pg.nouvelle(),
+            Bloc::Justifie(_) => {}
             Bloc::Espace => {
                 pg.y += hauteur_ligne(&pg.p, 9.5);
                 if pg.y > bas_de_page(e) {
