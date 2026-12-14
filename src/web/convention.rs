@@ -85,7 +85,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                 }
                 div.carte {
                     h3 { "Mémo" }
-                    pre.memo { "# Grand titre\n## Sous-titre\n### Article\nParagraphe avec **gras**.\n- puce        1. liste numérotée\n> encadré\n| Col 1 | Col 2 |\n|---|---|\n| a | b |\n---   (ligne)\n\\newpage   (saut de page)" }
+                    pre.memo { "# Grand titre\n## Sous-titre\n### Article\nParagraphe avec **gras**.\n- puce        1. liste numérotée\n> encadré\n| Col 1 | Col 2 |\n|---|---|\n| a | b |\n---   (ligne)\nligne vide en plus, ou <br> seul : sauter une ligne\ntexte<br>suite : retour à la ligne\n\\newpage   (saut de page)" }
                     p.gris { "Champs : écrire " code { "{Asso}" } ", " code { "{{Asso}}" } " ou " code { "«Asso»" } "." }
                     details.champs { summary { "Champs disponibles (" (nb_champs) ") — cliquer pour insérer dans le texte" }
                         @for th in convention::THEMES {

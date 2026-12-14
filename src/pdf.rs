@@ -19,6 +19,8 @@ pub struct Entete {
     pub logo2: Option<std::path::PathBuf>,
     /// Image de la signature (champ {Signature_Image} des conventions et certificats).
     pub signature: Option<std::path::PathBuf>,
+    /// Hauteur de la signature en mm.
+    pub signature_hauteur: f32,
     pub expediteur: Vec<String>,
     pub pied: Vec<String>,
     pub conditions: Vec<String>,
@@ -691,8 +693,6 @@ pub fn facture_md_pdf(out: &Path, e: &Entete, f: &Facture, d: &Devis, client: &C
 
 use crate::convention::{Bloc, Morceau};
 
-/// Hauteur réservée à l'image de signature (mm).
-const HAUT_SIGNATURE: f32 = 16.0;
 
 /// Paragraphe ou cellule réduit au champ {Signature_Image}.
 fn est_signature(m: &[Morceau]) -> bool {
@@ -817,6 +817,9 @@ type Special<'a> = Option<(&'a dyn Fn(&P, f32) -> f32, f32)>;
 #[allow(clippy::too_many_arguments)]
 fn document_md(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::NaiveDate, client: &Client, blocs: &[Bloc], adresses: bool, special: Special) -> Result<(), String> {
     let t = &e.trame;
+    // hauteur de l'image de signature (mm), réglable dans Paramètres
+    #[allow(non_snake_case)]
+    let HAUT_SIGNATURE: f32 = e.signature_hauteur;
     let (doc, p) = new_doc(&format!("{titre} {numero}"), t)?;
     bandeau(&p, e, titre, numero, &format!("{}, le {}", e.ville, pricing::date_fr(jour)));
     let y = if adresses { blocs_adresses(&p, e, client, 44.0) + 6.0 } else { 46.0 };
@@ -851,7 +854,7 @@ fn document_md(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::
             Bloc::Para(m) if est_signature(m) => {
                 pg.place(HAUT_SIGNATURE + 2.0);
                 if let Some(s) = &e.signature {
-                    place_logo(&pg.p, s, x0, pg.y, 70.0, HAUT_SIGNATURE, false);
+                    place_logo(&pg.p, s, x0, pg.y, 120.0, HAUT_SIGNATURE, false);
                 }
                 pg.y += HAUT_SIGNATURE + 2.0;
             }
@@ -931,6 +934,12 @@ fn document_md(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::
                 pg.y += 5.0;
             }
             Bloc::SautPage => pg.nouvelle(),
+            Bloc::Espace => {
+                pg.y += hauteur_ligne(&pg.p, 9.5);
+                if pg.y > bas_de_page(e) {
+                    pg.nouvelle();
+                }
+            }
         }
         precedent_titre = false;
     }
@@ -983,6 +992,7 @@ mod tests {
             logo: logo_test.clone(),
             logo2: logo_test,
             signature: None,
+            signature_hauteur: 16.0,
             expediteur: vec!["Expéditeur ligne 1".into(), "Ligne 2".into()],
             pied: vec!["Pied de page — adresse".into()],
             conditions: vec!["Le forfait inclut le nettoyage. // In der Pauschale sind die Reinigungsdienste inkludiert.".into()],

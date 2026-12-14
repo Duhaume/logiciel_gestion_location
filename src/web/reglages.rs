@@ -366,6 +366,12 @@ pub async fn parametres(State(etat): State<App>, c: Connecte) -> Response {
                         @if !d.p(k).is_empty() { (bouton_post(&format!("/parametres/logo/{k}/retirer"), "Retirer", "petit danger", None)) }
                     }
                 }
+                form.barre #taille-signature method="post" action="/parametres/signature-hauteur" {
+                    label.en-ligne { "Hauteur de la signature : "
+                        input type="number" name="hauteur" min="8" max="60" step="1" value=(d.p("signature_hauteur")) style="width:5em"; " mm" }
+                    button.petit type="submit" { "Enregistrer" }
+                    span.aide { "8 à 60 mm (16 par défaut). La largeur suit, dans la limite de la colonne." }
+                }
             }
             div.carte {
                 h3 { "Modèles Word" }
@@ -558,6 +564,26 @@ fn carte_formats(d: &Donnees) -> maud::Markup {
             }
         }
     }
+}
+
+#[derive(Deserialize)]
+pub struct FormHauteur {
+    hauteur: String,
+}
+
+pub async fn signature_hauteur(State(etat): State<App>, c: Connecte, Form(f): Form<FormHauteur>) -> Response {
+    if let Some(r) = admin_seul(&etat, &c, "parametres") {
+        return r;
+    }
+    let r = match lit_nombre(&f.hauteur).filter(|h| (8.0..=60.0).contains(h)) {
+        Some(h) => etat.db(Some(c.role()), |db| {
+            db.admin()?;
+            db.set_param("signature_hauteur", &format!("{}", h.round() as i64))?;
+            Ok(format!("Hauteur de la signature : {} mm.", h.round() as i64))
+        }),
+        None => Err("Hauteur entre 8 et 60 mm.".into()),
+    };
+    resultat(&etat, &c, r, "/parametres#taille-signature")
 }
 
 #[derive(Deserialize)]

@@ -16,6 +16,7 @@ pub const PARAM_DEFAUTS: &[(&str, &str)] = &[
     ("logo", ""),
     ("logo2", ""),
     ("signature", ""),
+    ("signature_hauteur", "16"),
     ("ville", "Vienne"),
     // En-tête et pied de page : valeurs à compléter dans Paramètres (rien de personnel dans le code publié)
     ("expediteur", "Votre organisation\nVotre nom\nvotre.adresse@exemple.org"),
@@ -255,6 +256,7 @@ impl Donnees {
             logo: self.logo_chemin("logo"),
             logo2: self.logo_chemin("logo2"),
             signature: self.logo_chemin("signature"),
+            signature_hauteur: lit_nombre(&self.p("signature_hauteur")).map(|h| h as f32).filter(|h| *h >= 8.0 && *h <= 60.0).unwrap_or(16.0),
             expediteur: lines("expediteur"),
             pied: lines("pied"),
             conditions: lines("conditions"),

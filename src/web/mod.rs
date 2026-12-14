@@ -181,6 +181,7 @@ pub fn routes(etat: App) -> Router {
         .route("/parametres/restaurer", post(reglages::restaure_envoi))
         .route("/parametres/cloture", post(reglages::cloture))
         .route("/parametres/formats", post(reglages::enregistre_formats))
+        .route("/parametres/signature-hauteur", post(reglages::signature_hauteur))
         .route("/parametres/ressources", post(reglages::enregistre_ressource))
         .route("/parametres/ressources/{id}", get(reglages::voir_ressource))
         .route("/parametres/ressources/{id}/supprimer", post(reglages::supprime_ressource))

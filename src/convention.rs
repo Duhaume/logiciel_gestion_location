@@ -26,6 +26,8 @@ pub enum Bloc {
     Tableau { lignes: Vec<Vec<Vec<Morceau>>>, entete: bool },
     Ligne,
     SautPage,
+    /// ligne vide supplémentaire (ligne vide en plus, « <br> » ou « \\ » seul sur sa ligne)
+    Espace,
 }
 
 /// Texte en ligne : alterne normal / **gras**.
@@ -66,11 +68,37 @@ pub fn analyse(md: &str) -> Vec<Bloc> {
         }
     };
     let mut i = 0;
+    let mut vide_avant = false;
     while i < lignes.len() {
         let brut = lignes[i];
         let l = brut.trim();
         i += 1;
+        // sauter des lignes : chaque ligne vide en plus, ou « <br> » / « \ » seul sur sa ligne
         if l.is_empty() {
+            if vide_avant && !blocs.is_empty() {
+                blocs.push(Bloc::Espace);
+            }
+            fin_para(&mut para, &mut blocs);
+            vide_avant = true;
+            continue;
+        }
+        vide_avant = false;
+        if l.chars().all(|c| c == '\\') || l.eq_ignore_ascii_case("<br>") || l.eq_ignore_ascii_case("<br/>") || l.eq_ignore_ascii_case("<br />") {
+            fin_para(&mut para, &mut blocs);
+            blocs.push(Bloc::Espace);
+            continue;
+        }
+        // « <br> » dans une ligne : retour à la ligne
+        if !l.starts_with('|') && l.to_lowercase().contains("<br") {
+            let bas = l.replace("<br />", "\u{0}").replace("<br/>", "\u{0}").replace("<br>", "\u{0}").replace("<BR>", "\u{0}");
+            for (k, morceau) in bas.split('\u{0}').enumerate() {
+                if k > 0 {
+                    fin_para(&mut para, &mut blocs);
+                }
+                if !morceau.trim().is_empty() {
+                    para.push(morceau.trim().to_string());
+                }
+            }
             fin_para(&mut para, &mut blocs);
             continue;
         }
@@ -459,6 +487,8 @@ mod tests {
         assert_eq!(b[5], Bloc::Citation(morceaux("cité")));
         assert_eq!(b[6], Bloc::Ligne);
         assert_eq!(b[7], Bloc::SautPage);
+        let e = analyse("A\n\n\n\nB\n<br>\nC<br>D\n\\\\\nE");
+        assert_eq!(e, vec![Bloc::Para(morceaux("A")), Bloc::Espace, Bloc::Espace, Bloc::Para(morceaux("B")), Bloc::Espace, Bloc::Para(morceaux("C")), Bloc::Para(morceaux("D")), Bloc::Espace, Bloc::Para(morceaux("E"))]);
         match &b[8] {
             Bloc::Tableau { lignes, entete } => {
                 assert!(*entete);
