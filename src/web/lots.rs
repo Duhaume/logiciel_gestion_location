@@ -286,6 +286,7 @@ fn traite(etat: &App, role: Role, ids: &[i64], contrat: bool, genre: &str, pdf: 
                         date_creation: d.today,
                         statut: "genere".into(),
                         pdf: None,
+                        signe: None,
                     };
                     etat.db(Some(role), |db| -> Result<(), String> {
                         let kid = db.insert_contrat(&k)?;

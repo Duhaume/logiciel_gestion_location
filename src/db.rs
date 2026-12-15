@@ -334,6 +334,8 @@ pub struct Contrat {
     pub statut: String,
     /// Version PDF archivée.
     pub pdf: Option<String>,
+    /// Version signée déposée (scan ou PDF signé), rangée à côté : « <nom du fichier>-S.<ext> ».
+    pub signe: Option<String>,
 }
 
 /// Document d'archive (convention, facture… des années précédentes) relié à un devis.
@@ -453,6 +455,7 @@ impl Db {
             "ALTER TABLE clients ADD COLUMN langue TEXT NOT NULL DEFAULT 'fr'",
             "ALTER TABLE factures ADD COLUMN titre TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE devis ADD COLUMN dates_initiales TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE contrats ADD COLUMN signe TEXT",
         ] {
             let _ = conn.execute(sql, []);
         }
@@ -1099,7 +1102,7 @@ impl Db {
     pub fn contrats(&self) -> Res<Vec<Contrat>> {
         let mut st = self
             .conn
-            .prepare("SELECT id,devis_id,modele,fichier,date_creation,statut,pdf FROM contrats ORDER BY id DESC")
+            .prepare("SELECT id,devis_id,modele,fichier,date_creation,statut,pdf,signe FROM contrats ORDER BY id DESC")
             .map_err(e)?;
         let rows = st
             .query_map([], |r| {
@@ -1111,6 +1114,7 @@ impl Db {
                     date_creation: s2d_or(r.get(4)?),
                     statut: r.get(5)?,
                     pdf: r.get(6)?,
+                    signe: r.get(7)?,
                 })
             })
             .map_err(e)?;
@@ -1130,6 +1134,11 @@ impl Db {
         self.conn
             .execute("UPDATE contrats SET pdf=?1 WHERE id=?2", params![pdf, id])
             .map_err(e)?;
+        Ok(())
+    }
+    pub fn set_contrat_signe(&self, id: i64, chemin: &str) -> Res<()> {
+        self.ecrire()?;
+        self.conn.execute("UPDATE contrats SET signe=?1, statut='signe' WHERE id=?2", params![chemin, id]).map_err(e)?;
         Ok(())
     }
     pub fn set_contrat_statut(&self, id: i64, statut: &str) -> Res<()> {
@@ -1305,6 +1314,19 @@ mod suppression_devis {
     }
 
     #[test]
+    fn contrat_signe_enregistre() {
+        let mut db = Db::memory().unwrap();
+        db.save_client(&Client { id: 10, nom: "X".into(), ..Default::default() }).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        let d = devis(&mut db, "SMJB-1-1-10");
+        let id = db.insert_contrat(&Contrat { id: 0, devis_id: d, modele: "m".into(), fichier: "/c.pdf".into(), date_creation: today, statut: "genere".into(), pdf: None, signe: None }).unwrap();
+        db.set_contrat_signe(id, "/c-S.pdf").unwrap();
+        let k = db.contrats().unwrap().into_iter().find(|k| k.id == id).unwrap();
+        assert_eq!(k.signe.as_deref(), Some("/c-S.pdf"));
+        assert_eq!(k.statut, "signe");
+    }
+
+    #[test]
     fn supprime_avec_documents_contrats_et_factures() {
         let mut db = Db::memory().unwrap();
         db.save_client(&Client { id: 10, nom: "X".into(), ..Default::default() }).unwrap();
@@ -1317,7 +1339,7 @@ mod suppression_devis {
         // devis relié à un document d'archive (cause du bug : contrainte de clé étrangère)
         let id2 = devis(&mut db, "SMJB-1-2-10");
         db.insert_document(&Document { id: 0, devis_id: Some(id2), numero: "SMJB-1-2-10".into(), genre: "facture".into(), fichier: "/x.docx".into(), jour: None }).unwrap();
-        db.insert_contrat(&Contrat { id: 0, devis_id: id2, modele: "m".into(), fichier: "/c.docx".into(), date_creation: today, statut: "genere".into(), pdf: None }).unwrap();
+        db.insert_contrat(&Contrat { id: 0, devis_id: id2, modele: "m".into(), fichier: "/c.docx".into(), date_creation: today, statut: "genere".into(), pdf: None, signe: None }).unwrap();
         db.delete_devis(id2, false).unwrap();
         assert_eq!(db.documents().unwrap().len(), 1, "le document d'archive est conservé, seulement détaché");
         assert!(db.documents().unwrap()[0].devis_id.is_none());

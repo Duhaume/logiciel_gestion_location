@@ -160,7 +160,17 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                                         }
                                     }
                                 }
+                                @if k.signe.as_deref().map(|p| std::path::Path::new(p).is_file()).unwrap_or(false) {
+                                    a.bouton.petit.vert href={ "/contrats/" (k.id) "/signe" } target="_blank" title="Version signée déposée" { "✔ Signée" }
+                                }
                                 @if ecrire {
+                                    details.envoi {
+                                        summary.bouton.petit title="Déposer la convention signée (scan ou PDF signé)" { "↑ Signée" }
+                                        form method="post" action={ "/contrats/" (k.id) "/signe" } enctype="multipart/form-data" {
+                                            input type="file" name="fichier" accept=".pdf,.jpg,.jpeg,.png,.docx" required;
+                                            button.principal.petit type="submit" { "Déposer la version signée" }
+                                        }
+                                    }
                                     @if k.statut == "genere" { (statut_bouton(k.id, "envoye", "Envoyé")) }
                                     @if k.statut != "signe" { (statut_bouton(k.id, "signe", "✔ Signé")) }
                                     (bouton_post(&format!("/contrats/{}/supprimer", k.id), "Retirer", "petit danger", Some("Retirer ce contrat de la liste ? (le fichier Word est conservé)")))
@@ -208,6 +218,7 @@ pub async fn genere(State(etat): State<App>, c: Connecte, axum_extra::extract::F
             date_creation: d.today,
             statut: "genere".into(),
             pdf: None,
+            signe: None,
         };
         let id = etat.db(Some(c.role()), |db| -> Result<i64, String> {
             let id = db.insert_contrat(&k)?;
@@ -300,6 +311,67 @@ pub async fn remplace_word(State(etat): State<App>, c: Connecte, Path(id): Path<
     Redirect::to("/contrats").into_response()
 }
 
+/// Nom de la version signée : celui du fichier de base, suivi de « -S » (extension du fichier déposé).
+pub fn nom_signe(k: &Contrat, ext: &str) -> String {
+    let base = k.pdf.as_deref().unwrap_or(&k.fichier);
+    let stem = std::path::Path::new(base).file_stem().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| format!("Convention {}", k.id));
+    format!("{stem}-S.{ext}")
+}
+
+/// Dépôt de la convention signée : rangée dans le dossier de la location, contrat « Signé », devis « Accepté ».
+pub async fn depose_signe(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, m: Multipart) -> Response {
+    let mut retour = "/contrats".to_string();
+    let r = async {
+        if !c.peut_ecrire() {
+            return Err("Votre compte est en consultation seule.".to_string());
+        }
+        let (champs, f) = lit_envoi(m).await?;
+        if let Some(r) = champs.get("retour").filter(|r| r.starts_with("/devis/") && !r.contains("//")) {
+            retour = r.clone();
+        }
+        let (nom, octets) = f.ok_or("Choisissez le fichier de la convention signée.")?;
+        let ext = std::path::Path::new(&nom).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !["pdf", "jpg", "jpeg", "png", "docx"].contains(&ext.as_str()) {
+            return Err("Formats acceptés : PDF, JPG, PNG ou Word (.docx).".into());
+        }
+        etat.db(Some(c.role()), |db| {
+            let d = Donnees::charge(db)?;
+            let k = trouve(&d, id).ok_or("Ce contrat n'existe plus.")?;
+            let x = d.devis_by_id(k.devis_id).ok_or("Devis introuvable.")?;
+            let dossier = documents::dossier_location(&d, x);
+            std::fs::create_dir_all(&dossier).map_err(|e| format!("Dossier non créé : {e}"))?;
+            let chemin = dossier.join(nom_signe(&k, &ext));
+            std::fs::write(&chemin, &octets).map_err(|e| format!("Fichier non enregistré : {e}"))?;
+            db.set_contrat_signe(id, &chemin.to_string_lossy())?;
+            if x.statut != "accepte" {
+                db.set_devis_statut(x.id, "accepte", d.today)?;
+            }
+            Ok(format!("Convention signée déposée : {}", chemin.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()))
+        })
+    }
+    .await;
+    match r {
+        Ok(m) => etat.flash(&c.token, m, false),
+        Err(e) => etat.flash(&c.token, e, true),
+    }
+    Redirect::to(&retour).into_response()
+}
+
+/// Ouvre la version signée.
+pub async fn signe(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> Response {
+    let d = match charge(&etat, &c) {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    match trouve(&d, id).and_then(|k| k.signe).map(std::path::PathBuf::from).filter(|p| p.is_file()) {
+        Some(p) => {
+            let nom = p.to_string_lossy().to_string();
+            super::fichier_mode(&p, crate::mails::type_mime(&nom), true)
+        }
+        None => non_trouve(&etat, &c, "contrats"),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct FormStatut {
     statut: String,
@@ -373,4 +445,26 @@ pub async fn envoie_modele(State(etat): State<App>, c: Connecte, Path(cle): Path
         Err(e) => etat.flash(&c.token, e, true),
     }
     Redirect::to(&retour).into_response()
+}
+
+#[cfg(test)]
+mod tests_signe {
+    use super::*;
+
+    #[test]
+    fn nom_signe_suit_le_fichier_de_base() {
+        let mut k = Contrat {
+            id: 3,
+            devis_id: 1,
+            modele: "m".into(),
+            fichier: "/d/2026/2026-12-01 Dupont (SMJB-1)/Convention SMJB-1.docx".into(),
+            date_creation: chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            statut: "envoye".into(),
+            pdf: None,
+            signe: None,
+        };
+        assert_eq!(nom_signe(&k, "pdf"), "Convention SMJB-1-S.pdf");
+        k.pdf = Some("/d/x/Convention SMJB-1.pdf".into());
+        assert_eq!(nom_signe(&k, "jpg"), "Convention SMJB-1-S.jpg");
+    }
 }

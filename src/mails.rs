@@ -444,7 +444,8 @@ pub fn pieces_ajoutees(fichiers: Vec<crate::web::Joint>, deja: &[Piece]) -> Res<
 pub fn pieces_possibles(d: &Donnees, x: &Devis) -> Vec<(String, String)> {
     let mut v = vec![("devis".to_string(), format!("Devis {} (PDF)", x.numero))];
     for k in d.contrats.iter().filter(|k| k.devis_id == x.id) {
-        v.push((format!("contrat:{}", k.id), format!("Convention du {} (PDF)", pricing::date_fr(k.date_creation))));
+        let signee = k.signe.as_deref().map(|p| std::path::Path::new(p).is_file()).unwrap_or(false);
+        v.push((format!("contrat:{}", k.id), format!("Convention du {} ({})", pricing::date_fr(k.date_creation), if signee { "version signée" } else { "PDF" })));
     }
     for f in d.factures.iter().filter(|f| f.devis_id == x.id && f.statut != "annulee") {
         v.push((format!("facture:{}", f.id), format!("Facture {} — {} — {} (PDF)", f.numero, crate::metier::genre_facture(&f.genre).to_lowercase(), euros(f.montant))));
@@ -475,6 +476,13 @@ pub fn prepare_pieces(d: &Donnees, x: &Devis, choix: &[String]) -> Res<Vec<Piece
             }
             "contrat" => {
                 let k = d.contrats.iter().find(|k| k.id == id && k.devis_id == x.id).ok_or("Convention introuvable.")?;
+                // version signée déposée : c'est elle qui part
+                if let Some(sg) = k.signe.as_deref().map(PathBuf::from).filter(|p| p.is_file()) {
+                    let ext = sg.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "pdf".into());
+                    let nom = format!("Convention {} signée.{ext}", x.numero);
+                    v.push(Piece { mime: type_mime(&nom), nom, octets: lit(&sg)? });
+                    continue;
+                }
                 match documents::pdf_a_jour(Some(&k.fichier), k.pdf.as_deref()) {
                     Ok(Some(p)) => v.push(Piece { nom: format!("Convention {}.pdf", x.numero), octets: lit(&p)?, mime: "application/pdf" }),
                     // sans LibreOffice : le Word part tel quel

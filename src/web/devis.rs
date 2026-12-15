@@ -565,8 +565,17 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                                     (super::bouton_voir(&format!("/contrats/{}/pdf", k.id), &format!("Convention {}", x.numero), "petit")) " "
                                     a href={ "/contrats/" (k.id) "/pdf" } { "PDF" }
                                     @if !k.fichier.to_lowercase().ends_with(".pdf") { " · " a href={ "/contrats/" (k.id) "/word" } { "Word" } }
+                                    @if k.signe.as_deref().map(|p| std::path::Path::new(p).is_file()).unwrap_or(false) {
+                                        " · " a href={ "/contrats/" (k.id) "/signe" } target="_blank" title="Version signée déposée" { "✔ Version signée" }
+                                    }
                                     @if c.peut_ecrire() && k.statut != "signe" {
                                         " " button.petit type="submit" form={ "signe-" (k.id) } title="La convention signée est revenue : le devis passe aussi en « Accepté »" { "✔ Signée" }
+                                    }
+                                    @if c.peut_ecrire() {
+                                        " " label.bouton.petit title="Déposer la convention signée (PDF, scan) : rangée dans le dossier du devis avec « -S » à la fin du nom" {
+                                            "↑ Déposer la signée"
+                                            input type="file" name="fichier" form={ "depot-" (k.id) } accept=".pdf,.jpg,.jpeg,.png,.docx" hidden onchange="this.form.submit()";
+                                        }
                                     }
                                 }
                             }
@@ -618,6 +627,11 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
             form hidden id="facture" method="post" action={ "/devis/" (x.id) "/facture" } {}
             @for f in d.factures.iter().filter(|f| f.devis_id == x.id) {
                 form hidden id={ "tit-" (f.id) } method="post" action={ "/factures/" (f.id) "/titre" } {}
+            }
+            @for k in d.contrats.iter().filter(|k| k.devis_id == x.id) {
+                form hidden id={ "depot-" (k.id) } method="post" action={ "/contrats/" (k.id) "/signe" } enctype="multipart/form-data" {
+                    input type="hidden" name="retour" value={ "/devis/" (x.id) };
+                }
             }
             @for k in d.contrats.iter().filter(|k| k.devis_id == x.id && k.statut != "signe") {
                 form hidden id={ "signe-" (k.id) } method="post" action={ "/contrats/" (k.id) "/statut" } {

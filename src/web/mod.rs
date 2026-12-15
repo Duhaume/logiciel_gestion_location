@@ -149,6 +149,7 @@ pub fn routes(etat: App) -> Router {
         .route("/contrats/{id}/pdf", get(contrats::pdf))
         .route("/contrats/{id}/word", get(contrats::word).post(contrats::remplace_word))
         .route("/contrats/{id}/statut", post(contrats::statut))
+        .route("/contrats/{id}/signe", get(contrats::signe).post(contrats::depose_signe))
         .route("/contrats/{id}/supprimer", post(contrats::supprime))
         .route("/annees/ajouter", post(annees::ajoute))
         .route("/recettes", get(annees::recettes))
@@ -1081,7 +1082,7 @@ mod tests_etape4 {
         // suivi : contrat généré (☐), puis « Signée » depuis la fiche du devis (☑)
         let k = etat.db(None, |db| {
             db.role = Some(Role::Admin);
-            db.insert_contrat(&crate::db::Contrat { id: 0, devis_id: ida, modele: "m".into(), fichier: "/x.pdf".into(), date_creation: jour, statut: "genere".into(), pdf: None })
+            db.insert_contrat(&crate::db::Contrat { id: 0, devis_id: ida, modele: "m".into(), fichier: "/x.pdf".into(), date_creation: jour, statut: "genere".into(), pdf: None, signe: None })
         }).unwrap();
         let (_, _, b) = envoie(&r, get("/calendrier?mois=2031-05")).await;
         assert!(String::from_utf8_lossy(&b).contains("☐ Contrat"));
