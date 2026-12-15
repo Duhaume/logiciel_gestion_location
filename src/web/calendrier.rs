@@ -68,7 +68,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                 h2 { (MOIS[m.month0() as usize]) " " (m.year()) }
                 a.bouton href={ "/calendrier?mois=" (decale(m, 1).format("%Y-%m")) } { "→" }
                 a.bouton.petit href="/calendrier" { "Aujourd'hui" }
-                span.gris { (nb_mois) " location(s) ce mois-ci · ☐ généré / à encaisser · ☑ signé / payé" }
+                span.gris { (nb_mois) " location(s) ce mois-ci · – pas encore fait · ☐ généré / à encaisser · ☑ signé / payé" }
                 span.legende-jours { span.special.ferie { "Férié" } span.special.vacances { "Vacances" } span.special.fermeture { "Fermeture" } }
                 span.legende {
                     span.occ.option { "Option (brouillon / envoyé)" } span.occ.ferme { "Accepté" } span.occ.ferme.complet title="Avant la location : contrat signé et acompte payé. Après : facture payée aussi." { "En règle" } span.occ.conflit.ferme { "Double réservation" }
@@ -108,12 +108,13 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Que
                                 " "
                                 small { (o.libelle_espaces())
                                     @if sg.periode.debut != sg.periode.fin { " · " (sg.periode.debut.format("%d/%m")) " → " (sg.periode.fin.format("%d/%m")) } }
-                                @if su != cal::Suivi::default() {
-                                    span.suivi {
-                                        (case("Contrat", su.contrat, "signé", "généré"))
+                                span.suivi {
+                                    (case("Contrat", su.contrat, "signé", "généré"))
+                                    // pas d'acompte quand la location est facturée d'un coup
+                                    @if su.acompte.is_some() || su.facture.is_none() {
                                         (case("Acompte", su.acompte, "payé", "à encaisser"))
-                                        (case("Facture", su.facture, "payée", "à encaisser"))
                                     }
+                                    (case("Facture", su.facture, "payée", "à encaisser"))
                                 }
                             }
                         }
@@ -241,11 +242,12 @@ pub fn carte_jours(speciaux: &[JourSpecial], aujourdhui: NaiveDate) -> maud::Mar
     }
 }
 
-/// Case d'avancement : rien si pas encore fait, ☐ si fait, ☑ si finalisé.
+/// Case d'avancement : « – » pas encore fait, ☐ fait, ☑ finalisé.
 fn case(nom: &str, etat: Option<bool>, fini: &str, encours: &str) -> maud::Markup {
     html! {
-        @if let Some(ok) = etat {
-            span class={ "case " @if ok { "ok" } } title={ (nom) " : " @if ok { (fini) } @else { (encours) } } { @if ok { "☑ " } @else { "☐ " } (nom) }
+        @match etat {
+            Some(ok) => span class={ "case " @if ok { "ok" } } title={ (nom) " : " @if ok { (fini) } @else { (encours) } } { @if ok { "☑ " } @else { "☐ " } (nom) },
+            None => span.case.absent title={ (nom) " : pas encore fait" } { "– " (nom) },
         }
     }
 }

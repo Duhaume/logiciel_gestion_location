@@ -307,3 +307,4 @@ div.calendrier .num span:last-child { margin-left: auto; }
 form.titre { margin: 0; }
 form.titre input { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 12px; padding: 2px 5px; width: 9em; }
 input.tit { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 12px; padding: 2px 5px; width: 8em; }
+.occ .suivi .case.absent { opacity: .5; font-style: italic; }
