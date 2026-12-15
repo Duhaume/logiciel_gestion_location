@@ -141,6 +141,7 @@ pub fn routes(etat: App) -> Router {
         .route("/documents/{id}", get(factures::document))
         .route("/modeles/{cle}", post(contrats::envoie_modele))
         .route("/double", get(double_ecran))
+        .route("/sauvegarde-rapide", post(sauvegarde_rapide))
         .route("/contrats", get(contrats::ecran))
         .route("/contrats/modele", get(convention::ecran).post(convention::enregistre))
         .route("/contrats/modele/apercu", post(convention::apercu))
@@ -359,6 +360,7 @@ pub fn page(etat: &App, c: &Connecte, actif: &str, titre: &str, contenu: Markup)
                     }
                 }
                 a.double-ecran href="/double" title="Deux pages côte à côte (ex. calendrier et devis)" { "⧉ Double écran" }
+                div.barre-sauvegarde { (bouton_sauvegarde(c)) }
                 div.compte {
                     a href="/mon-compte" class=[(actif == "mon-compte").then_some("actif")] { (nom) } " · " (c.role().libelle())
                     form method="post" action="/deconnexion" { button.lien type="submit" { "Se déconnecter" } }
@@ -381,6 +383,29 @@ pub struct FormDouble {
     gauche: String,
     #[serde(default)]
     droite: String,
+}
+
+/// Bouton « 💾 Sauvegarder » (administrateurs) : requête htmx, le résultat s'affiche à côté du bouton.
+fn bouton_sauvegarde(c: &Connecte) -> Markup {
+    html! {
+        @if c.role() == Role::Admin {
+            span.sauvegarde-rapide {
+                button.petit type="button" hx-post="/sauvegarde-rapide" hx-target="next .etat-sauvegarde" hx-swap="innerHTML"
+                    title="Copie de la base sur le serveur ; la sauvegarde rapide précédente est effacée" { "💾 Sauvegarder" }
+                " " small.etat-sauvegarde {}
+            }
+        }
+    }
+}
+
+pub async fn sauvegarde_rapide(State(etat): State<App>, c: Connecte) -> Response {
+    if c.role() != Role::Admin {
+        return html! { span.erreur { "Réservé aux administrateurs." } }.into_response();
+    }
+    match etat.db(Some(c.role()), |db| crate::sauvegardes::rapide(db)) {
+        Ok(_) => html! { span.vert title="Dans Paramètres › sauvegardes" { "✔ Sauvegardé à " (chrono::Local::now().format("%H:%M")) } }.into_response(),
+        Err(e) => html! { span.erreur { "Échec : " (e) } }.into_response(),
+    }
 }
 
 /// Chemin interne sûr à ouvrir dans un cadre (pas d'adresse externe).
@@ -407,10 +432,11 @@ pub async fn double_ecran(State(etat): State<App>, c: Connecte, axum::extract::Q
         body.double {
             div.barre-double {
                 a.bouton.petit href="/" title="Revenir à l'affichage normal" { "← Simple écran" }
-                span.cote { "Gauche " (choix("g")) }
+                span.cote { button.petit.retour data-cadre="g" type="button" title="Page précédente à gauche" disabled { "←" } " Gauche " (choix("g")) }
                 button.petit #inverse type="button" title="Échanger les deux côtés" { "⇄" }
-                span.cote { "Droite " (choix("d")) }
+                span.cote { button.petit.retour data-cadre="d" type="button" title="Page précédente à droite" disabled { "←" } " Droite " (choix("d")) }
                 span.espace {}
+                (bouton_sauvegarde(&c))
                 button.petit #moitie type="button" title="Remettre la séparation au milieu" { "50 / 50" }
             }
             div.cadres #cadres {
@@ -436,7 +462,14 @@ pub async fn double_ecran(State(etat): State<App>, c: Connecte, axum::extract::Q
     }
     s.value = meilleur;
   }
+  // historique propre à chaque côté (celui du navigateur mélange les deux cadres)
+  const H = { g: [], d: [] }, arriere = { g: false, d: false };
+  const btn = k => document.querySelector('button.retour[data-cadre="' + k + '"]');
   function ouvre(k, url) { C[k].src = url; }
+  function retour(k) {
+    if (H[k].length < 2) return;
+    H[k].pop(); arriere[k] = true; ouvre(k, H[k][H[k].length - 1]);
+  }
   for (const k of ['g', 'd']) {
     ouvre(k, C[k].dataset.initial || lit(k) || defaut[k]);
     C[k].addEventListener('load', function () {
@@ -444,17 +477,23 @@ pub async fn double_ecran(State(etat): State<App>, c: Connecte, axum::extract::Q
         const l = C[k].contentWindow.location;
         if (l.pathname === '/connexion' || l.pathname.startsWith('/double')) { window.top.location = l.pathname === '/connexion' ? '/connexion' : '/'; return; }
         const u = l.pathname + l.search;
+        if (!arriere[k] && H[k][H[k].length - 1] !== u) { H[k].push(u); if (H[k].length > 50) H[k].shift(); }
+        arriere[k] = false; btn(k).disabled = H[k].length < 2;
         ecrit(k, u); accorde(k, l.pathname);
         const p = new URLSearchParams(location.search); p.set(k === 'g' ? 'gauche' : 'droite', u);
         history.replaceState(null, '', '/double?' + p.toString());
       } catch (_) {}
     });
     sel(k).addEventListener('change', e => { if (e.target.value) ouvre(k, e.target.value); });
+    btn(k).addEventListener('click', () => retour(k));
   }
   document.getElementById('inverse').onclick = function () {
     let a, b;
     try { a = C.g.contentWindow.location.href; b = C.d.contentWindow.location.href; } catch (_) { a = C.g.src; b = C.d.src; }
-    ouvre('g', b); ouvre('d', a);
+    const h = H.g; H.g = H.d; H.d = h;
+    const u = x => { try { const l = new URL(x, location.href); return l.pathname + l.search; } catch (_) { return x; } };
+    H.g.pop(); H.d.pop(); // l'adresse actuelle est remise par le chargement
+    ouvre('g', u(b)); ouvre('d', u(a));
   };
   // séparation réglable
   const zone = document.getElementById('cadres'), sep = document.getElementById('separation');

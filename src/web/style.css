@@ -324,3 +324,7 @@ body.double { display: flex; flex-direction: column; height: 100vh; margin: 0; o
 .separation { cursor: col-resize; background: #e4dfda; }
 .separation:hover, .cadres.glisse .separation { background: var(--accent); }
 .cadres.glisse iframe { pointer-events: none; }
+.barre-sauvegarde { padding: 2px 10px 6px; }
+.sauvegarde-rapide small { font-size: 12px; }
+.sauvegarde-rapide .erreur { color: #b3261e; }
+.barre-double button.retour:disabled { opacity: .35; }

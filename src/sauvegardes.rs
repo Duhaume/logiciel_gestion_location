@@ -39,6 +39,18 @@ pub fn chemin(nom: &str) -> Option<PathBuf> {
     ok.then(|| dossier().join(nom)).filter(|p| p.is_file())
 }
 
+/// Sauvegarde rapide (bouton « 💾 Sauvegarder ») : nouvelle copie « rapide-… », puis l'avant-dernière
+/// sauvegarde rapide est effacée — il n'en reste qu'une, la plus récente. Les autres sauvegardes
+/// (manuelles, avant import, avant restauration) ne sont pas touchées.
+pub fn rapide(db: &Db) -> Result<PathBuf, String> {
+    let p = automatique(db, "rapide")?;
+    let nouveau = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    for s in liste().into_iter().filter(|s| s.nom.starts_with("rapide-") && s.nom != nouveau) {
+        let _ = std::fs::remove_file(dossier().join(&s.nom));
+    }
+    Ok(p)
+}
+
 /// Copie de la base dans le dossier des sauvegardes, nommée « <motif>-AAAA-MM-JJ_HH-MM-SS.sqlite ».
 pub fn automatique(db: &Db, motif: &str) -> Result<PathBuf, String> {
     let d = dossier();
