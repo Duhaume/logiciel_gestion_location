@@ -59,10 +59,12 @@ pub struct Trame {
     pub pied: bool,
     /// Texte justifié dans les documents en Markdown (convention, certificats, factures texte).
     pub justifie: bool,
+    /// En-tête centré : logo à gauche, second logo à droite, titre centré dessous.
+    pub entete_centre: bool,
 }
 
 /// Réglages de la trame : (clé, valeur par défaut). Les clés sont enregistrées dans les paramètres.
-pub const TRAME_CLES: [(&str, &str); 19] = [
+pub const TRAME_CLES: [(&str, &str); 20] = [
     ("trame_couleur", "#8c1f29"),
     ("trame_fond_titres", "#ede8e6"),
     ("trame_bandeau", "1"),
@@ -85,6 +87,7 @@ pub const TRAME_CLES: [(&str, &str); 19] = [
     ("trame_tva", "1"),
     ("trame_pied", "1"),
     ("trame_justifie", "0"),
+    ("trame_entete_centre", "0"),
 ];
 
 /// Couleur « #rrggbb » en composantes 0–1.
@@ -126,6 +129,7 @@ impl Trame {
             tva: oui("trame_tva"),
             pied: oui("trame_pied"),
             justifie: oui("trame_justifie"),
+            entete_centre: oui("trame_entete_centre"),
         }
     }
 }
@@ -156,6 +160,9 @@ impl P {
     }
     fn width(&self, size: f32, bold: bool, s: &str) -> f32 {
         largeur(size * self.echelle, bold, s)
+    }
+    fn text_center(&self, xc: f32, y: f32, size: f32, bold: bool, s: &str) {
+        self.text(xc - self.width(size, bold, s) / 2.0, y, size, bold, s);
     }
     fn text_right(&self, xr: f32, y: f32, size: f32, bold: bool, s: &str) {
         self.text(xr - self.width(size, bold, s), y, size, bold, s);
@@ -274,12 +281,16 @@ fn place_logo(p: &P, chemin: &Path, x: f32, y_haut: f32, max_w: f32, max_h: f32,
     Some((lw, lh))
 }
 
-fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) {
+/// En-tête du document. Renvoie le décalage vertical (mm) à ajouter au contenu qui suit.
+fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) -> f32 {
     let t = &e.trame;
     if t.bandeau {
         p.rect(0.0, 0.0, 210.0, 8.0, rgb(t.couleur));
     }
     let titre_complet = format!("{titre} N° {numero}");
+    if t.entete_centre {
+        return bandeau_centre(p, e, &titre_complet, date_txt);
+    }
     let droite = t.logo_droite;
     // place libre pour les logos et le nom, du côté opposé au titre du document
     let zone = (174.0 - p.width(12.0, true, &titre_complet).max(p.width(9.0, false, date_txt)) - 8.0).max(30.0);
@@ -324,6 +335,35 @@ fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) {
         p.color(c(0.0, 0.0, 0.0));
         p.text_right(x_texte, 25.0, 12.0, true, &titre_complet);
     }
+    0.0
+}
+
+/// En-tête centré : premier logo à gauche, second logo à droite, titre et date centrés dessous.
+fn bandeau_centre(p: &P, e: &Entete, titre_complet: &str, date_txt: &str) -> f32 {
+    let t = &e.trame;
+    let max_w = (174.0_f32 / 2.0 - 10.0).min(t.logo_hauteur * 3.5);
+    let mut h_logos: f32 = 0.0;
+    if let Some(l) = e.logo.as_deref() {
+        if let Some((_, h)) = place_logo(p, l, 18.0, 11.0, max_w, t.logo_hauteur, false) {
+            h_logos = h_logos.max(h);
+        }
+    }
+    if let Some(l) = e.logo2.as_deref() {
+        if let Some((_, h)) = place_logo(p, l, 192.0, 11.0, max_w, t.logo_hauteur, true) {
+            h_logos = h_logos.max(h);
+        }
+    }
+    let mut y = 11.0 + h_logos.max(6.0) + 8.0;
+    if h_logos <= 0.0 && t.nom_etab {
+        p.text_center(105.0, 18.0, 14.0, true, &e.etablissement.to_uppercase());
+        y = 28.0;
+    }
+    p.text_center(105.0, y, 13.0, true, titre_complet);
+    p.color(c(0.35, 0.35, 0.35));
+    p.text_center(105.0, y + 5.5, 9.0, false, date_txt);
+    p.color(c(0.0, 0.0, 0.0));
+    // la mise en page classique finit vers 30 mm
+    (y + 5.5 - 27.0).max(0.0)
 }
 
 fn blocs_adresses(p: &P, e: &Entete, client: &Client, y: f32) -> f32 {
@@ -364,7 +404,7 @@ fn pied(p: &P, e: &Entete) {
     }
     p.hline(18.0, 192.0, 272.0, c(0.75, 0.75, 0.75));
     // logo secondaire (tutelle, partenaire…) en bas à droite, s'il n'est pas déjà en haut
-    if let Some(l) = e.logo2.as_deref().filter(|_| !e.trame.logo2_haut) {
+    if let Some(l) = e.logo2.as_deref().filter(|_| !(e.trame.logo2_haut || e.trame.entete_centre)) {
         place_logo(p, l, 192.0, 274.0, 40.0, 14.0, true);
     }
     let mut y = 277.0;
@@ -387,8 +427,8 @@ pub fn devis_pdf(
 ) -> Result<(), String> {
     let (doc, p) = new_doc(&format!("Devis {}", d.numero), &e.trame)?;
     let fond = rgb(e.trame.fond_titres);
-    bandeau(&p, e, &e.trame.titre_devis, &d.numero, &format!("{}, le {}", e.ville, pricing::date_fr(d.date_devis)));
-    let mut y = blocs_adresses(&p, e, client, 40.0);
+    let dy = bandeau(&p, e, &e.trame.titre_devis, &d.numero, &format!("{}, le {}", e.ville, pricing::date_fr(d.date_devis)));
+    let mut y = blocs_adresses(&p, e, client, 40.0 + dy);
 
     // tableau
     y += 4.0;
@@ -527,8 +567,8 @@ pub fn facture_pdf(
 ) -> Result<(), String> {
     let t = &e.trame;
     let (doc, p) = new_doc(&format!("Facture {}", f.numero), t)?;
-    bandeau(&p, e, &t.titre_facture, &f.numero, &format!("{}, le {}", e.ville, pricing::date_fr(f.date_facture)));
-    let mut y = blocs_adresses(&p, e, client, 40.0);
+    let dy = bandeau(&p, e, &t.titre_facture, &f.numero, &format!("{}, le {}", e.ville, pricing::date_fr(f.date_facture)));
+    let mut y = blocs_adresses(&p, e, client, 40.0 + dy);
     y += 2.0;
     let infos = [
         ("Devis / Angebot", d.numero.clone()),
@@ -865,8 +905,8 @@ fn document_md(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::
     #[allow(non_snake_case)]
     let HAUT_SIGNATURE: f32 = e.signature_hauteur;
     let (doc, p) = new_doc(&format!("{titre} {numero}"), t)?;
-    bandeau(&p, e, titre, numero, &format!("{}, le {}", e.ville, pricing::date_fr(jour)));
-    let y = if adresses { blocs_adresses(&p, e, client, 44.0) + 6.0 } else { 46.0 };
+    let dy = bandeau(&p, e, titre, numero, &format!("{}, le {}", e.ville, pricing::date_fr(jour)));
+    let y = if adresses { blocs_adresses(&p, e, client, 44.0 + dy) + 6.0 } else { 46.0 + dy };
     let mut pg = Pages { doc, p, e, y, n: 1 };
     let (x0, largeur) = (18.0, 174.0);
     let mut precedent_titre = false;

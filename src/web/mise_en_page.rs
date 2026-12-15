@@ -69,6 +69,11 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                             label { "Fond des titres de tableau" input type="color" name="trame_fond_titres" value=(v("trame_fond_titres")); }
                         }
                         div.barre {
+                            span { "En-tête :" }
+                            label.case { input type="radio" name="trame_entete_centre" value="0" checked[v("trame_entete_centre") != "1"]; "classique (logos d'un côté, titre de l'autre)" }
+                            label.case { input type="radio" name="trame_entete_centre" value="1" checked[v("trame_entete_centre") == "1"]; "centré (logo à gauche, second logo à droite, titre centré dessous)" }
+                        }
+                        div.barre {
                             span { "Logo :" }
                             label.case { input type="radio" name="trame_logo_droite" value="0" checked[v("trame_logo_droite") != "1"]; "à gauche" }
                             label.case { input type="radio" name="trame_logo_droite" value="1" checked[v("trame_logo_droite") == "1"]; "à droite" }
