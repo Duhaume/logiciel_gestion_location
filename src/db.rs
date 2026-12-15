@@ -567,6 +567,14 @@ impl Db {
     }
 
     // ------------------------------------------------------------ paramètres
+    /// Tous les paramètres enregistrés.
+    pub fn params_tous(&self) -> Vec<(String, String)> {
+        let mut st = match self.conn.prepare("SELECT cle, valeur FROM parametres") {
+            Ok(st) => st,
+            Err(_) => return vec![],
+        };
+        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|v| v.flatten().collect()).unwrap_or_default()
+    }
     pub fn param(&self, cle: &str) -> Option<String> {
         self.conn
             .query_row("SELECT valeur FROM parametres WHERE cle=?1", params![cle], |r| r.get(0))

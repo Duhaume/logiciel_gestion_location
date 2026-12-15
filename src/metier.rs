@@ -167,6 +167,10 @@ pub fn charge_params(db: &Db) -> BTreeMap<String, String> {
             params.insert(k.into(), v);
         }
     }
+    // tous les autres paramètres enregistrés (modèles de certificat, etc.)
+    for (k, v) in db.params_tous() {
+        params.entry(k).or_insert(v);
+    }
     params
 }
 

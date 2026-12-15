@@ -1174,6 +1174,11 @@ mod tests_etape4 {
         let (_, _, b) = envoie(&r, get(format!("/devis/{}/certificat", x.id))).await;
         assert!(String::from_utf8_lossy(&b).contains("initialement prévue"), "type report par défaut");
 
+        // modèle de certificat enregistré puis proposé
+        envoie(&r, post(&admin, &format!("/devis/{}/certificat/modele", x.id), "type=report&texte=Mon+mod%C3%A8le+de+report+%7BAsso%7D")).await;
+        let (_, _, b) = envoie(&r, get(format!("/devis/{}/certificat?type=report", x.id))).await;
+        assert!(String::from_utf8_lossy(&b).contains("Mon modèle de report {Asso}"), "le modèle enregistré est repris");
+
         // annulation : devis annulé, solde annulé, acompte conservé
         let (_, h, _) = envoie(&r, post(&admin, &format!("/devis/{}/annuler-location", x.id), "")).await;
         assert_eq!(h.get(header::LOCATION).unwrap(), &format!("/devis/{}/certificat?type=annulation", x.id));
