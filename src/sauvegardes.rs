@@ -101,6 +101,13 @@ pub fn verifie(p: &Path) -> Result<(), String> {
 pub fn restaure(db: &mut Db, src: &Path, base: &Path) -> Result<String, String> {
     verifie(src)?;
     let avant = automatique(db, "avant-restauration")?;
+    remplace(db, src, base, &avant)?;
+    Ok(avant.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+}
+
+/// Remplace le fichier de la base par `src` ; en cas d'échec, remet `secours`.
+fn remplace(db: &mut Db, src: &Path, base: &Path, secours: &Path) -> Result<(), String> {
+    let avant = secours;
     let role = db.role;
     // copie dans un fichier temporaire du même dossier, puis remplacement d'un coup
     let tmp = base.with_extension("restauration");
@@ -114,7 +121,7 @@ pub fn restaure(db: &mut Db, src: &Path, base: &Path) -> Result<String, String> 
         Ok(mut n) => {
             n.role = role;
             *db = n;
-            Ok(avant.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+            Ok(())
         }
         Err(err) => {
             // retour à la base d'avant
@@ -126,4 +133,82 @@ pub fn restaure(db: &mut Db, src: &Path, base: &Path) -> Result<String, String> 
             Err(format!("Restauration impossible ({err}) : la base d'avant est remise en place."))
         }
     }
+}
+
+// ------------------------------------------------------------------ annulation (↶ Annuler)
+
+/// Nombre d'actions qu'on peut défaire à la suite.
+const ETAPES: usize = 30;
+
+/// Copies prises juste avant chaque modification : « sauvegardes/annulation/<horodatage>.sqlite »
+/// et, à côté, un « .txt » (qui, puis l'action).
+pub fn dossier_annulation() -> PathBuf {
+    dossier().join("annulation")
+}
+
+pub struct Etape {
+    pub fichier: PathBuf,
+    pub qui: String,
+    pub action: String,
+    pub quand: chrono::DateTime<chrono::Local>,
+}
+
+/// Copie de la base avant une action.
+pub fn instantane(db: &Db, qui: &str, action: &str) -> Result<PathBuf, String> {
+    let d = dossier_annulation();
+    std::fs::create_dir_all(&d).map_err(|e| format!("dossier d'annulation : {e}"))?;
+    let base = chrono::Local::now().format("%Y%m%d-%H%M%S-%f").to_string();
+    let mut p = d.join(format!("{base}.sqlite"));
+    let mut i = 2;
+    while p.exists() {
+        p = d.join(format!("{base}-{i}.sqlite"));
+        i += 1;
+    }
+    db.backup_to(&p)?;
+    let _ = std::fs::write(p.with_extension("txt"), format!("{qui}\n{action}"));
+    Ok(p)
+}
+
+/// Actions qu'on peut défaire, la plus récente d'abord.
+pub fn etapes() -> Vec<Etape> {
+    let mut v: Vec<Etape> = std::fs::read_dir(dossier_annulation())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sqlite") && p.is_file())
+        .map(|p| {
+            let txt = std::fs::read_to_string(p.with_extension("txt")).unwrap_or_default();
+            let (qui, action) = txt.split_once('\n').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_default();
+            let quand = std::fs::metadata(&p).and_then(|m| m.modified()).map(Into::into).unwrap_or_else(|_| chrono::Local::now());
+            Etape { fichier: p, qui, action, quand }
+        })
+        .collect();
+    v.sort_by(|a, b| b.fichier.cmp(&a.fichier));
+    v
+}
+
+pub fn oublie(p: &Path) {
+    let _ = std::fs::remove_file(p);
+    let _ = std::fs::remove_file(p.with_extension("txt"));
+}
+
+pub fn menage_etapes() {
+    for e in etapes().into_iter().skip(ETAPES) {
+        oublie(&e.fichier);
+    }
+}
+
+/// Défait la dernière action : la base revient à la copie prise juste avant, qui est ensuite retirée.
+pub fn annule_derniere(db: &mut Db, base: &Path) -> Result<Etape, String> {
+    let e = etapes().into_iter().next().ok_or("Rien à annuler.")?;
+    verifie(&e.fichier)?;
+    // secours : l'état actuel, le temps du remplacement
+    let secours = dossier_annulation().join("secours.tmp");
+    db.backup_to(&secours)?;
+    let r = remplace(db, &e.fichier, base, &secours);
+    let _ = std::fs::remove_file(&secours);
+    r?;
+    oublie(&e.fichier);
+    Ok(e)
 }

@@ -209,6 +209,8 @@ pub fn routes(etat: App) -> Router {
         .route("/comptes/{id}", post(reglages::modifie_compte))
         .route("/comptes/{id}/mot-de-passe", post(reglages::nouveau_mdp))
         .route("/comptes/{id}/supprimer", post(reglages::supprime_compte))
+        .route("/annuler", get(annule_info).post(annule))
+        .layer(axum::middleware::from_fn_with_state(etat.clone(), instantane_avant))
         .layer(axum::extract::DefaultBodyLimit::max(30 * 1024 * 1024))
         .with_state(etat)
 }
@@ -323,6 +325,20 @@ fn tete(titre: &str) -> Markup {
         // affichée dans un cadre du double écran : sans barre latérale
         script { (maud::PreEscaped("try{if(window.self!==window.top&&window.top.location.pathname==='/double')document.documentElement.classList.add('cadre')}catch(e){}")) }
         script src="/htmx.min.js" {}
+        script { (maud::PreEscaped(r#"
+document.addEventListener('submit', async function (e) {
+  const f = e.target;
+  if (!f.classList || !f.classList.contains('annuler-action') || f.dataset.ok) return;
+  e.preventDefault();
+  let t = '';
+  try { t = (await (await fetch('/annuler', { credentials: 'same-origin' })).text()).trim(); } catch (_) {}
+  if (!t) { alert('Rien à annuler.'); return; }
+  if (!confirm('Défaire la dernière modification ?\n\n' + t + '\n\nLes modifications faites depuis (par tout le monde) sont aussi défaites.')) return;
+  const u = new URL(location.href); u.searchParams.delete('dl'); u.searchParams.delete('telecharger');
+  f.retour.value = u.pathname + u.search;
+  f.dataset.ok = '1'; f.submit();
+});
+"#)) }
     }
 }
 
@@ -360,7 +376,7 @@ pub fn page(etat: &App, c: &Connecte, actif: &str, titre: &str, contenu: Markup)
                     }
                 }
                 a.double-ecran href="/double" title="Deux pages côte à côte (ex. calendrier et devis)" { "⧉ Double écran" }
-                div.barre-sauvegarde { (bouton_sauvegarde(c)) }
+                div.barre-sauvegarde { (bouton_annuler(c)) (bouton_sauvegarde(c)) }
                 div.compte {
                     a href="/mon-compte" class=[(actif == "mon-compte").then_some("actif")] { (nom) } " · " (c.role().libelle())
                     form method="post" action="/deconnexion" { button.lien type="submit" { "Se déconnecter" } }
@@ -383,6 +399,144 @@ pub struct FormDouble {
     gauche: String,
     #[serde(default)]
     droite: String,
+}
+
+// ------------------------------------------------------------------ ↶ Annuler (dernière action)
+
+/// Actions sans copie pour l'annulation : connexion, aperçus, sauvegardes, comptes, essais…
+fn sans_annulation(chemin: &str, htmx: bool) -> bool {
+    const EXCLUS: [&str; 10] = ["/connexion", "/deconnexion", "/sauvegarde-rapide", "/annuler", "/mon-compte", "/comptes", "/parametres/sauvegardes", "/parametres/restaurer", "/parametres/mail/essai", "/parametres/import"];
+    EXCLUS.iter().any(|e| chemin == *e || chemin.starts_with(&format!("{e}/")))
+        || chemin.ends_with("/apercu")
+        || chemin.ends_with("/arreter")
+        // recalcul en direct du devis (htmx) ; l'enregistrement, lui, est un envoi normal
+        || (chemin == "/devis/edition" && htmx)
+}
+
+/// Libellé lisible de l'action, pour « ↶ Annuler : … ».
+fn libelle_action(db: &Db, chemin: &str) -> String {
+    let s: Vec<&str> = chemin.trim_matches('/').split('/').collect();
+    let objet = match s.first().copied().unwrap_or("") {
+        "devis" => "devis",
+        "factures" => "facture",
+        "contrats" => "contrat",
+        "clients" => "client",
+        "charges" => "charge",
+        "calendrier" => "calendrier",
+        "tarifs" | "motifs" => "tarifs",
+        "parametres" => "paramètres",
+        "mails" => "mails",
+        "lots" => "création en lot",
+        "previsions" => "prévision",
+        "annees" => "année",
+        "mise-en-page" => "mise en page",
+        "modeles" => "modèle",
+        autre => autre,
+    };
+    let id: Option<i64> = s.get(1).and_then(|x| x.parse().ok());
+    let q = |sql: &str| id.and_then(|i| db.conn.query_row(sql, [i], |r| r.get::<_, String>(0)).ok());
+    let reference = match s.first().copied() {
+        Some("devis") => q("SELECT numero FROM devis WHERE id=?1"),
+        Some("factures") => q("SELECT numero FROM factures WHERE id=?1"),
+        Some("contrats") => q("SELECT d.numero FROM contrats c JOIN devis d ON d.id=c.devis_id WHERE c.id=?1"),
+        Some("clients") => q("SELECT nom FROM clients WHERE id=?1"),
+        _ => None,
+    };
+    let verbe = match s.last().copied().unwrap_or("") {
+        "supprimer" | "retirer" => format!("Suppression ({objet})"),
+        "statut" => format!("Statut du {objet}").replace("du facture", "de la facture"),
+        "facture" => "Création d'une facture".into(),
+        "generer" => "Création d'un contrat".into(),
+        "signe" => "Dépôt du contrat signé".into(),
+        "annuler-location" => "Annulation / report de la location".into(),
+        "certificat" => "Certificat administratif".into(),
+        "titre" => "Référence TIT".into(),
+        "word" => format!("Remplacement du Word ({objet})"),
+        "mail" => "Envoi d'un mail (le mail lui-même reste parti)".into(),
+        "edition" => "Enregistrement d'un devis".into(),
+        _ => format!("Modification ({objet})"),
+    };
+    match reference {
+        Some(r) => format!("{verbe} — {r}"),
+        None => verbe,
+    }
+}
+
+/// Avant chaque modification (POST), copie de la base ; la copie est jetée si rien n'a changé.
+async fn instantane_avant(State(etat): State<App>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let chemin = req.uri().path().to_string();
+    if req.method() != axum::http::Method::POST || sans_annulation(&chemin, req.headers().contains_key("hx-request")) {
+        return next.run(req).await;
+    }
+    let qui = cookie(req.headers()).and_then(|t| {
+        let s = etat.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        s.get(&t).filter(|x| x.user.role != Role::Lecture).map(|x| if x.user.nom.is_empty() { x.user.login.clone() } else { x.user.nom.clone() })
+    });
+    let Some(qui) = qui else { return next.run(req).await };
+    let total = |db: &mut Db| db.conn.query_row("SELECT total_changes()", [], |r| r.get::<_, i64>(0)).unwrap_or(0);
+    let (copie, avant) = etat.db(None, |db| {
+        // base en mémoire (essais) : rien à remettre en place
+        if db.conn.path().map_or(true, |p| p.is_empty()) {
+            return (None, 0);
+        }
+        let action = libelle_action(db, &chemin);
+        (crate::sauvegardes::instantane(db, &qui, &action).ok(), total(db))
+    });
+    let rep = next.run(req).await;
+    if let Some(p) = copie {
+        // création en lot : les écritures arrivent après la réponse
+        let change = chemin.starts_with("/lots") || etat.db(None, |db| total(db)) != avant;
+        if change {
+            crate::sauvegardes::menage_etapes();
+        } else {
+            crate::sauvegardes::oublie(&p);
+        }
+    }
+    rep
+}
+
+/// Dernière action annulable (texte pour la confirmation), vide s'il n'y en a pas.
+pub async fn annule_info(c: Connecte) -> Response {
+    if !c.peut_ecrire() {
+        return String::new().into_response();
+    }
+    match crate::sauvegardes::etapes().into_iter().next() {
+        Some(e) => format!("{} (à {}, par {})", e.action, e.quand.format("%H:%M"), e.qui).into_response(),
+        None => String::new().into_response(),
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct FormAnnule {
+    #[serde(default)]
+    retour: String,
+}
+
+pub async fn annule(State(etat): State<App>, c: Connecte, axum::Form(f): axum::Form<FormAnnule>) -> Response {
+    let r = if !c.peut_ecrire() {
+        Err("Votre compte est en consultation seule.".to_string())
+    } else {
+        let base = metier::db_path();
+        etat.db(None, |db| crate::sauvegardes::annule_derniere(db, &base))
+            .map(|e| format!("Annulé : {} (à {}, par {}). Les fichiers déjà créés (PDF, Word) restent dans les dossiers.", e.action, e.quand.format("%H:%M"), e.qui))
+    };
+    match r {
+        Ok(m) => etat.flash(&c.token, m, false),
+        Err(e) => etat.flash(&c.token, e, true),
+    }
+    Redirect::to(chemin_interne(&f.retour).as_deref().or((f.retour.starts_with("/double")).then_some(f.retour.as_str())).unwrap_or("/")).into_response()
+}
+
+/// Bouton « ↶ Annuler » : demande ce qui sera défait, confirme, puis envoie.
+fn bouton_annuler(c: &Connecte) -> Markup {
+    html! {
+        @if c.peut_ecrire() {
+            form.annuler-action method="post" action="/annuler" {
+                input type="hidden" name="retour";
+                button.petit type="submit" title="Défaire la dernière modification" { "↶ Annuler" }
+            }
+        }
+    }
 }
 
 /// Bouton « 💾 Sauvegarder » (administrateurs) : requête htmx, le résultat s'affiche à côté du bouton.
@@ -436,6 +590,7 @@ pub async fn double_ecran(State(etat): State<App>, c: Connecte, axum::extract::Q
                 button.petit #inverse type="button" title="Échanger les deux côtés" { "⇄" }
                 span.cote { button.petit.retour data-cadre="d" type="button" title="Page précédente à droite" disabled { "←" } " Droite " (choix("d")) }
                 span.espace {}
+                (bouton_annuler(&c))
                 (bouton_sauvegarde(&c))
                 button.petit #moitie type="button" title="Remettre la séparation au milieu" { "50 / 50" }
             }
@@ -1339,6 +1494,41 @@ mod tests_etape4 {
         let v = etat.db(None, |db| Ok::<_, String>(crate::certificat::valeurs(db, &d, &x))).unwrap();
         assert!(v["Factures_Annulees"].contains(&fs.numero) && v["Montant_Encaisse"].starts_with("100"));
         assert!(crate::mails::pieces_possibles(&d, &x).iter().any(|(k, _)| k == &format!("doc:{}", doc.id)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn annuler_la_derniere_action() {
+        let _env = ENV_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("gl-annul-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("x.sqlite");
+        std::env::set_var("GESTION_LOCATION_DB", &base);
+        let mut db = Db::open(&base).unwrap();
+        crate::demo::remplit(&mut db);
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let admin = session(&r, crate::demo::LOGIN, crate::demo::MDP).await;
+        let f = etat.db(None, |db| db.factures().unwrap().into_iter().find(|f| f.statut == "emise").expect("facture émise de démo"));
+        let statut = |etat: &App| etat.db(None, |db| db.factures().unwrap().into_iter().find(|x| x.id == f.id).unwrap().statut);
+
+        // une action sans effet ne laisse pas de copie
+        envoie(&r, post(&admin, "/factures/999999/statut", "statut=payee")).await;
+        assert!(crate::sauvegardes::etapes().is_empty());
+
+        envoie(&r, post(&admin, &format!("/factures/{}/statut", f.id), "statut=payee")).await;
+        assert_eq!(statut(&etat), "payee");
+        let (_, _, b) = envoie(&r, Request::get("/annuler").header("cookie", &admin).body(Body::empty()).unwrap()).await;
+        let info = String::from_utf8_lossy(&b).to_string();
+        assert!(info.contains("Statut de la facture") && info.contains(&f.numero), "{info}");
+
+        envoie(&r, post(&admin, "/annuler", "retour=/factures")).await;
+        assert_eq!(statut(&etat), "emise");
+        assert!(crate::sauvegardes::etapes().is_empty(), "l'étape défaite est retirée");
+        let (st, _, _) = envoie(&r, Request::get("/factures").header("cookie", &admin).body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

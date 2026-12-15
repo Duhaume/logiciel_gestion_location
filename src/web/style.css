@@ -328,3 +328,5 @@ body.double { display: flex; flex-direction: column; height: 100vh; margin: 0; o
 .sauvegarde-rapide small { font-size: 12px; }
 .sauvegarde-rapide .erreur { color: #b3261e; }
 .barre-double button.retour:disabled { opacity: .35; }
+form.annuler-action { display: inline; margin: 0 6px 0 0; }
+.barre-sauvegarde { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
