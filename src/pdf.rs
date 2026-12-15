@@ -282,14 +282,15 @@ fn place_logo(p: &P, chemin: &Path, x: f32, y_haut: f32, max_w: f32, max_h: f32,
 }
 
 /// En-tête du document. Renvoie le décalage vertical (mm) à ajouter au contenu qui suit.
-fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) -> f32 {
+/// `date_obligatoire` : le lieu et la date restent en haut même en en-tête centré (devis : seule date du document).
+fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str, date_obligatoire: bool) -> f32 {
     let t = &e.trame;
     if t.bandeau {
         p.rect(0.0, 0.0, 210.0, 8.0, rgb(t.couleur));
     }
     let titre_complet = format!("{titre} N° {numero}");
     if t.entete_centre {
-        return bandeau_centre(p, e, &titre_complet, date_txt);
+        return bandeau_centre(p, e, &titre_complet, if date_obligatoire { Some(date_txt) } else { None });
     }
     let droite = t.logo_droite;
     // place libre pour les logos et le nom, du côté opposé au titre du document
@@ -338,8 +339,8 @@ fn bandeau(p: &P, e: &Entete, titre: &str, numero: &str, date_txt: &str) -> f32 
     0.0
 }
 
-/// En-tête centré : premier logo à gauche, second logo à droite, titre et date centrés dessous.
-fn bandeau_centre(p: &P, e: &Entete, titre_complet: &str, date_txt: &str) -> f32 {
+/// En-tête centré : premier logo à gauche, second logo à droite, titre centré dessous (sans lieu ni date).
+fn bandeau_centre(p: &P, e: &Entete, titre_complet: &str, date_txt: Option<&str>) -> f32 {
     let t = &e.trame;
     let max_w = (174.0_f32 / 2.0 - 10.0).min(t.logo_hauteur * 3.5);
     let mut h_logos: f32 = 0.0;
@@ -359,11 +360,15 @@ fn bandeau_centre(p: &P, e: &Entete, titre_complet: &str, date_txt: &str) -> f32
         y = 28.0;
     }
     p.text_center(105.0, y, 13.0, true, titre_complet);
-    p.color(c(0.35, 0.35, 0.35));
-    p.text_center(105.0, y + 5.5, 9.0, false, date_txt);
-    p.color(c(0.0, 0.0, 0.0));
+    // lieu et date : en bas du document (« Fait à …, le … »), sauf pour le devis
+    if let Some(dt) = date_txt {
+        p.color(c(0.35, 0.35, 0.35));
+        p.text_center(105.0, y + 5.5, 9.0, false, dt);
+        p.color(c(0.0, 0.0, 0.0));
+        y += 5.5;
+    }
     // la mise en page classique finit vers 30 mm
-    (y + 5.5 - 27.0).max(0.0)
+    (y - 27.0).max(0.0)
 }
 
 fn blocs_adresses(p: &P, e: &Entete, client: &Client, y: f32) -> f32 {
@@ -427,7 +432,7 @@ pub fn devis_pdf(
 ) -> Result<(), String> {
     let (doc, p) = new_doc(&format!("Devis {}", d.numero), &e.trame)?;
     let fond = rgb(e.trame.fond_titres);
-    let dy = bandeau(&p, e, &e.trame.titre_devis, &d.numero, &format!("{}, le {}", e.ville, pricing::date_fr(d.date_devis)));
+    let dy = bandeau(&p, e, &e.trame.titre_devis, &d.numero, &format!("{}, le {}", e.ville, pricing::date_fr(d.date_devis)), true);
     let mut y = blocs_adresses(&p, e, client, 40.0 + dy);
 
     // tableau
@@ -567,7 +572,7 @@ pub fn facture_pdf(
 ) -> Result<(), String> {
     let t = &e.trame;
     let (doc, p) = new_doc(&format!("Facture {}", f.numero), t)?;
-    let dy = bandeau(&p, e, &t.titre_facture, &f.numero, &format!("{}, le {}", e.ville, pricing::date_fr(f.date_facture)));
+    let dy = bandeau(&p, e, &t.titre_facture, &f.numero, &format!("{}, le {}", e.ville, pricing::date_fr(f.date_facture)), false);
     let mut y = blocs_adresses(&p, e, client, 40.0 + dy);
     y += 2.0;
     let infos = [
@@ -905,7 +910,7 @@ fn document_md(out: &Path, e: &Entete, titre: &str, numero: &str, jour: chrono::
     #[allow(non_snake_case)]
     let HAUT_SIGNATURE: f32 = e.signature_hauteur;
     let (doc, p) = new_doc(&format!("{titre} {numero}"), t)?;
-    let dy = bandeau(&p, e, titre, numero, &format!("{}, le {}", e.ville, pricing::date_fr(jour)));
+    let dy = bandeau(&p, e, titre, numero, &format!("{}, le {}", e.ville, pricing::date_fr(jour)), false);
     let y = if adresses { blocs_adresses(&p, e, client, 44.0 + dy) + 6.0 } else { 46.0 + dy };
     let mut pg = Pages { doc, p, e, y, n: 1 };
     let (x0, largeur) = (18.0, 174.0);

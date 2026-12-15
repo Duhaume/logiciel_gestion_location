@@ -7,7 +7,8 @@ use crate::metier::Donnees;
 use crate::pricing;
 use std::collections::BTreeMap;
 
-pub const MODELE_DEFAUT: &str = r#"**Devis / Angebot :** {Nb_Devis}  
+pub const MODELE_DEFAUT: &str = r#"**Date / Datum :** {Date_Facture}  
+**Devis / Angebot :** {Nb_Devis}  
 **Échéance / Fällig am :** {Echeance} / {Echeance_DE}  
 **Objet / Betreff :** {Formule} — {Motif}  
 **Dates / Datum :** {Dates}

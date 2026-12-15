@@ -71,7 +71,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte) -> Response {
                         div.barre {
                             span { "En-tête :" }
                             label.case { input type="radio" name="trame_entete_centre" value="0" checked[v("trame_entete_centre") != "1"]; "classique (logos d'un côté, titre de l'autre)" }
-                            label.case { input type="radio" name="trame_entete_centre" value="1" checked[v("trame_entete_centre") == "1"]; "centré (logo à gauche, second logo à droite, titre centré dessous)" }
+                            label.case { input type="radio" name="trame_entete_centre" value="1" checked[v("trame_entete_centre") == "1"]; "centré (logo à gauche, second logo à droite, titre centré dessous, sans lieu ni date en haut)" }
                         }
                         div.barre {
                             span { "Logo :" }
