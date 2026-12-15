@@ -143,6 +143,11 @@ fn statut_bouton(id: i64, statut: &str, texte: &str, classe: &str, conf: Option<
 #[derive(Deserialize)]
 pub struct FormGenre {
     genre: String,
+    /// « 1 » : facture déjà payée (mention PAYÉE)
+    #[serde(default)]
+    payee: String,
+    #[serde(default)]
+    date_paiement: String,
     /// « word » ou « logiciel » ; absent : réglage de la Mise en page
     #[serde(default)]
     format: String,
@@ -153,7 +158,8 @@ pub async fn cree(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, For
     let r = etat.db(Some(c.role()), |db| -> Result<Facture, String> {
         let d = Donnees::charge(db)?;
         let x = d.devis_by_id(id).ok_or("Ce devis n'existe plus.")?;
-        documents::enregistre_facture(db, &d, x, &g.genre)
+        let paye_le = (g.payee == "1").then(|| chrono::NaiveDate::parse_from_str(g.date_paiement.trim(), "%Y-%m-%d").unwrap_or(d.today));
+        documents::enregistre_facture_opt(db, &d, x, &g.genre, paye_le)
     });
     let f = match r {
         Ok(f) => f,
@@ -167,7 +173,7 @@ pub async fn cree(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, For
         Ok(d) => d,
         Err(r) => return r,
     };
-    let mut msg = format!("Facture {} créée ({}).", f.numero, euros(f.montant));
+    let mut msg = format!("Facture {} créée ({}{}).", f.numero, euros(f.montant), if f.statut == "payee" { ", payée" } else { "" });
     let mut erreur = false;
     let choix = match g.format.as_str() {
         "word" => Some(true),

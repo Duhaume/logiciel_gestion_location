@@ -201,6 +201,10 @@ pub fn valeurs_facture(d: &Donnees, f: &Facture, x: &Devis) -> BTreeMap<String, 
     v.insert("Convention_".into(), pricing::date_fr(f.date_facture));
     v.insert("Convention__1mois".into(), pricing::date_fr(f.echeance));
     v.insert("Numero_Facture".into(), f.numero.clone());
+    v.insert(
+        "Mention_Payee".into(),
+        if f.statut == "payee" { format!("PAYÉE / BEZAHLT {}", f.date_paiement.map(pricing::date_fr).unwrap_or_default()).trim().to_string() } else { String::new() },
+    );
     v.insert("Titulaire".into(), d.p("titulaire"));
     v.insert("Banque".into(), d.p("banque"));
     v.insert("IBAN".into(), d.p("iban"));
@@ -228,6 +232,8 @@ pub struct PlanFacture {
     pub montant: f64,
     /// acomptes émis mais pas payés, annulés et remplacés par cette facture
     pub annule: Vec<i64>,
+    /// acomptes émis à marquer payés (facture créée « déjà payée »)
+    pub payer: Vec<i64>,
 }
 
 /// Règles :
@@ -235,22 +241,29 @@ pub struct PlanFacture {
 /// - solde ou totale **sans acompte payé** : facture totale du montant complet ; un acompte émis non payé est annulé ;
 /// - solde ou totale **avec acompte payé** : facture de solde (total − acompte payé).
 pub fn plan_facture(d: &Donnees, x: &Devis, genre: &str) -> Result<PlanFacture, String> {
+    plan_facture_opt(d, x, genre, false)
+}
+
+/// `deja_paye` : tout est réglé (facture créée « payée ») ; un acompte émis compte alors comme payé
+/// et sera marqué payé, au lieu d'être annulé.
+pub fn plan_facture_opt(d: &Donnees, x: &Devis, genre: &str, deja_paye: bool) -> Result<PlanFacture, String> {
     let calc = d.calc(x);
     let acomptes: Vec<&Facture> = d.factures.iter().filter(|f| f.devis_id == x.id && f.genre == "acompte" && f.statut != "annulee").collect();
-    let acompte_paye: f64 = acomptes.iter().filter(|f| f.statut == "payee").map(|f| f.montant).sum();
+    let payer: Vec<i64> = if deja_paye { acomptes.iter().filter(|f| f.statut == "emise").map(|f| f.id).collect() } else { vec![] };
+    let acompte_paye: f64 = acomptes.iter().filter(|f| f.statut == "payee" || payer.contains(&f.id)).map(|f| f.montant).sum();
     let plan = match genre {
         "acompte" => {
             if let Some(a) = acomptes.first() {
                 return Err(format!("Acompte déjà facturé ({}).", euros(a.montant)));
             }
-            PlanFacture { genre: "acompte".into(), montant: calc.acompte, annule: vec![] }
+            PlanFacture { genre: "acompte".into(), montant: calc.acompte, annule: vec![], payer: vec![] }
         }
         "solde" | "totale" => {
             if acompte_paye > 0.0 {
-                PlanFacture { genre: "solde".into(), montant: calc.total - acompte_paye, annule: vec![] }
+                PlanFacture { genre: "solde".into(), montant: calc.total - acompte_paye, annule: vec![], payer }
             } else {
                 let annule = acomptes.iter().filter(|f| f.statut == "emise").map(|f| f.id).collect();
-                PlanFacture { genre: "totale".into(), montant: calc.total, annule }
+                PlanFacture { genre: "totale".into(), montant: calc.total, annule, payer: vec![] }
             }
         }
         _ => return Err("Type de facture inconnu.".into()),
@@ -268,8 +281,17 @@ pub fn plan_facture(d: &Donnees, x: &Devis, genre: &str) -> Result<PlanFacture, 
 
 /// Enregistre une nouvelle facture (sans ses fichiers). À appeler avec la base verrouillée.
 pub fn enregistre_facture(db: &Db, d: &Donnees, x: &Devis, genre: &str) -> Result<Facture, String> {
+    enregistre_facture_opt(db, d, x, genre, None)
+}
+
+/// `paye_le` : la facture est créée déjà payée à cette date (mention « PAYÉE » sur le document) ;
+/// un acompte émis du même devis est alors marqué payé aussi.
+pub fn enregistre_facture_opt(db: &Db, d: &Donnees, x: &Devis, genre: &str, paye_le: Option<chrono::NaiveDate>) -> Result<Facture, String> {
     db.ecrire()?;
-    let plan = plan_facture(d, x, genre)?;
+    let plan = plan_facture_opt(d, x, genre, paye_le.is_some())?;
+    for id in &plan.payer {
+        db.set_facture_statut(*id, "payee", paye_le)?;
+    }
     let montant = plan.montant;
     let genre = plan.genre.as_str();
     let mut notes = String::new();
@@ -287,8 +309,8 @@ pub fn enregistre_facture(db: &Db, d: &Donnees, x: &Devis, genre: &str) -> Resul
         date_facture: d.today,
         echeance: d.today + chrono::Duration::days(d.regles.delai_paiement_jours),
         montant,
-        statut: "emise".into(),
-        date_paiement: None,
+        statut: if paye_le.is_some() { "payee".into() } else { "emise".into() },
+        date_paiement: paye_le,
         notes,
         docx: None,
         pdf: None,
@@ -619,6 +641,20 @@ mod tests {
         assert_eq!(s.numero, format!("{}-S", x.numero));
         let d = Donnees::charge(&db).unwrap();
         assert!(montant_facture(&d, &x, "solde").is_err(), "tout est facturé");
+    }
+
+    #[test]
+    fn solde_cree_deja_paye() {
+        let (db, d, x) = donnees();
+        let a = enregistre_facture(&db, &d, &x, "acompte").unwrap();
+        let d = Donnees::charge(&db).unwrap();
+        // tout est réglé : solde (pas totale), acompte marqué payé, mention payée
+        let jour = x.date_devis;
+        let s = enregistre_facture_opt(&db, &d, &x, "solde", Some(jour)).unwrap();
+        assert_eq!((s.genre.as_str(), s.montant, s.statut.as_str(), s.date_paiement), ("solde", 900.0, "payee", Some(jour)));
+        let d = Donnees::charge(&db).unwrap();
+        assert_eq!(d.factures.iter().find(|f| f.id == a.id).unwrap().statut, "payee");
+        assert!(valeurs_facture(&d, &s, &x)["Mention_Payee"].starts_with("PAYÉE"));
     }
 
     #[test]

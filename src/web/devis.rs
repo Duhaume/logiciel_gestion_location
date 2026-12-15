@@ -503,19 +503,27 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                                         label.case { input type="radio" name="format" value="word" form="facture" checked[!integre]; "Modèle Word (+ PDF)" }
                                     }
                                 }
+                                div.barre.format-facture {
+                                    label.case title="La facture est créée payée, avec la mention PAYÉE ; un acompte émis est aussi marqué payé" {
+                                        input type="checkbox" name="payee" value="1" form="facture"
+                                            onchange="document.getElementById('date-paiement').hidden=!this.checked";
+                                        "Déjà payée (mention « PAYÉE »)"
+                                    }
+                                    input #date-paiement type="date" name="date_paiement" form="facture" value=(d.today.format("%Y-%m-%d")) hidden;
+                                }
                                 div.boutons {
                                     @for (genre, libelle) in [("acompte", "Facture d'acompte"), ("solde", "Facture de solde"), ("totale", "Facture totale")] {
                                         @let m = crate::documents::plan_facture(d, x, genre);
                                         @let note = match &m {
                                             Err(e) => Some(e.clone()),
                                             Ok(p) if p.genre != genre => Some(if p.genre == "totale" {
-                                                if p.annule.is_empty() { "Pas d'acompte payé : crée la facture totale.".to_string() } else { "Acompte non payé : il sera annulé et remplacé par la facture totale.".to_string() }
+                                                if p.annule.is_empty() { "Pas d'acompte payé : crée la facture totale.".to_string() } else { "Acompte non payé : il sera annulé et remplacé par la facture totale (avec « Déjà payée » : acompte marqué payé et facture de solde).".to_string() }
                                             } else { "Acompte payé : crée la facture de solde.".to_string() }),
                                             Ok(p) if !p.annule.is_empty() => Some("L'acompte non payé sera annulé et remplacé par cette facture.".to_string()),
                                             _ => None,
                                         };
                                         button.petit type="submit" form="facture" name="genre" value=(genre) disabled[m.is_err()] title=[note]
-                                            onclick=[m.as_ref().ok().filter(|p| !p.annule.is_empty()).map(|_| "return confirm('L\\'acompte non payé sera annulé et remplacé par une facture totale. Continuer ?')")] {
+                                            onclick=[m.as_ref().ok().filter(|p| !p.annule.is_empty()).map(|_| "return document.querySelector('[name=payee][form=facture]').checked || confirm('L\\'acompte non payé sera annulé et remplacé par une facture totale. Continuer ?\\n(Si tout a déjà été payé, cochez plutôt « Déjà payée » : l\\'acompte sera marqué payé et la facture de solde créée.)')")] {
                                             (libelle) @if let Ok(p) = &m { " (" (euros(p.montant)) @if p.genre != genre { " → " (crate::metier::genre_facture(&p.genre).to_lowercase()) } ")" }
                                         }
                                     }
