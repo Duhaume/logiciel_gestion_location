@@ -140,6 +140,7 @@ pub fn routes(etat: App) -> Router {
         .route("/factures/modele/defaut", post(facture_md::defaut))
         .route("/documents/{id}", get(factures::document))
         .route("/modeles/{cle}", post(contrats::envoie_modele))
+        .route("/double", get(double_ecran))
         .route("/contrats", get(contrats::ecran))
         .route("/contrats/modele", get(convention::ecran).post(convention::enregistre))
         .route("/contrats/modele/apercu", post(convention::apercu))
@@ -318,6 +319,8 @@ fn tete(titre: &str) -> Markup {
         title { (titre) " — Gestion des locations" }
         link rel="icon" href="/favicon.svg" type="image/svg+xml";
         link rel="stylesheet" href="/style.css";
+        // affichée dans un cadre du double écran : sans barre latérale
+        script { (maud::PreEscaped("try{if(window.self!==window.top&&window.top.location.pathname==='/double')document.documentElement.classList.add('cadre')}catch(e){}")) }
         script src="/htmx.min.js" {}
     }
 }
@@ -355,6 +358,7 @@ pub fn page(etat: &App, c: &Connecte, actif: &str, titre: &str, contenu: Markup)
                         }
                     }
                 }
+                a.double-ecran href="/double" title="Deux pages côte à côte (ex. calendrier et devis)" { "⧉ Double écran" }
                 div.compte {
                     a href="/mon-compte" class=[(actif == "mon-compte").then_some("actif")] { (nom) } " · " (c.role().libelle())
                     form method="post" action="/deconnexion" { button.lien type="submit" { "Se déconnecter" } }
@@ -369,6 +373,105 @@ pub fn page(etat: &App, c: &Connecte, actif: &str, titre: &str, contenu: Markup)
             }
         }
     }
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct FormDouble {
+    #[serde(default)]
+    gauche: String,
+    #[serde(default)]
+    droite: String,
+}
+
+/// Chemin interne sûr à ouvrir dans un cadre (pas d'adresse externe).
+fn chemin_interne(p: &str) -> Option<String> {
+    (p.starts_with('/') && !p.starts_with("//") && !p.contains('\\') && !p.starts_with("/double")).then(|| p.to_string())
+}
+
+/// Double écran : deux pages de l'application côte à côte, séparation réglable.
+pub async fn double_ecran(State(etat): State<App>, c: Connecte, axum::extract::Query(f): axum::extract::Query<FormDouble>) -> Response {
+    let etab = etat.db(None, |db| metier::etablissement(&metier::charge_params(db)));
+    let pages: Vec<(&str, &str)> = PAGES.iter().filter(|(cle, _, _, fait)| *fait && metier::page_permise(c.role(), cle)).map(|(_, l, h, _)| (*l, *h)).collect();
+    let g = chemin_interne(&f.gauche);
+    let d = chemin_interne(&f.droite);
+    let choix = |id: &str| {
+        html! {
+            select.choix-cadre data-cadre=(id) title="Page affichée de ce côté" {
+                @for (l, h) in &pages { option value=(h) { (l) } }
+                option.autre value="" hidden { "Autre page" }
+            }
+        }
+    };
+    html! {
+        (tete(&format!("Double écran — {etab}")))
+        body.double {
+            div.barre-double {
+                a.bouton.petit href="/" title="Revenir à l'affichage normal" { "← Simple écran" }
+                span.cote { "Gauche " (choix("g")) }
+                button.petit #inverse type="button" title="Échanger les deux côtés" { "⇄" }
+                span.cote { "Droite " (choix("d")) }
+                span.espace {}
+                button.petit #moitie type="button" title="Remettre la séparation au milieu" { "50 / 50" }
+            }
+            div.cadres #cadres {
+                iframe #cadre-g name="gauche" title="Page de gauche" data-initial=[g] {}
+                div.separation #separation title="Glisser pour élargir un côté" {}
+                iframe #cadre-d name="droite" title="Page de droite" data-initial=[d] {}
+            }
+            (visionneuse())
+            script { (maud::PreEscaped(r#"
+(function () {
+  const C = { g: document.getElementById('cadre-g'), d: document.getElementById('cadre-d') };
+  const defaut = { g: '/calendrier', d: '/devis' };
+  const lit = k => { try { return localStorage.getItem('double-' + k); } catch (_) { return null; } };
+  const ecrit = (k, v) => { try { localStorage.setItem('double-' + k, v); } catch (_) {} };
+  const sel = k => document.querySelector('select[data-cadre="' + k + '"]');
+  function accorde(k, chemin) {
+    const s = sel(k); let meilleur = '';
+    for (const o of s.options) {
+      if (!o.value) continue;
+      const v = o.value;
+      const ok = v === '/' ? chemin === '/' : (chemin === v || chemin.startsWith(v + '/') || chemin.startsWith(v + '?'));
+      if (ok && v.length > meilleur.length) meilleur = v;
+    }
+    s.value = meilleur;
+  }
+  function ouvre(k, url) { C[k].src = url; }
+  for (const k of ['g', 'd']) {
+    ouvre(k, C[k].dataset.initial || lit(k) || defaut[k]);
+    C[k].addEventListener('load', function () {
+      try {
+        const l = C[k].contentWindow.location;
+        if (l.pathname === '/connexion' || l.pathname.startsWith('/double')) { window.top.location = l.pathname === '/connexion' ? '/connexion' : '/'; return; }
+        const u = l.pathname + l.search;
+        ecrit(k, u); accorde(k, l.pathname);
+        const p = new URLSearchParams(location.search); p.set(k === 'g' ? 'gauche' : 'droite', u);
+        history.replaceState(null, '', '/double?' + p.toString());
+      } catch (_) {}
+    });
+    sel(k).addEventListener('change', e => { if (e.target.value) ouvre(k, e.target.value); });
+  }
+  document.getElementById('inverse').onclick = function () {
+    let a, b;
+    try { a = C.g.contentWindow.location.href; b = C.d.contentWindow.location.href; } catch (_) { a = C.g.src; b = C.d.src; }
+    ouvre('g', b); ouvre('d', a);
+  };
+  // séparation réglable
+  const zone = document.getElementById('cadres'), sep = document.getElementById('separation');
+  const place = pc => { pc = Math.min(85, Math.max(15, pc)); zone.style.gridTemplateColumns = pc + '% 6px 1fr'; ecrit('part', pc); };
+  place(parseFloat(lit('part')) || 50);
+  document.getElementById('moitie').onclick = () => place(50);
+  sep.addEventListener('pointerdown', function (e) {
+    e.preventDefault(); zone.classList.add('glisse'); sep.setPointerCapture(e.pointerId);
+    const bouge = ev => { const r = zone.getBoundingClientRect(); place((ev.clientX - r.left) / r.width * 100); };
+    const fin = () => { zone.classList.remove('glisse'); sep.removeEventListener('pointermove', bouge); sep.removeEventListener('pointerup', fin); };
+    sep.addEventListener('pointermove', bouge); sep.addEventListener('pointerup', fin);
+  });
+})();
+"#)) }
+        }
+    }
+    .into_response()
 }
 
 /// Visionneuse de PDF (une fenêtre par-dessus la page) : s'ouvre avec les boutons `data-pdf`.
