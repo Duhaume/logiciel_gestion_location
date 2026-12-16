@@ -84,6 +84,11 @@ impl Etat {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(token);
     }
 
+    /// Ferme toutes les sessions d'un compte (sauf éventuellement celle en cours).
+    pub fn ferme_sessions_de(&self, id: i64, sauf: Option<&str>) {
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).retain(|t, s| s.user.id != id || Some(t.as_str()) == sauf);
+    }
+
     pub fn flash(&self, token: &str, msg: impl Into<String>, erreur: bool) {
         if let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get_mut(token) {
             s.flash = Some((msg.into(), erreur));
@@ -259,6 +264,22 @@ async fn securite(req: axum::extract::Request, next: axum::middleware::Next) -> 
         }
     }
     r
+}
+
+/// Adresse publique de l'application, pour les liens donnés à l'extérieur (flux .ics, lien d'abonnement) :
+/// variable GESTION_LOCATION_URL (ex. https://compta.exemple.at), sinon l'adresse utilisée par le navigateur,
+/// vérifiée (nom d'hôte et port seulement : pas de texte arbitraire injecté dans les liens).
+pub fn adresse_publique(h: &HeaderMap) -> String {
+    if let Ok(u) = std::env::var("GESTION_LOCATION_URL") {
+        let u = u.trim().trim_end_matches('/');
+        if u.starts_with("http://") || u.starts_with("https://") {
+            return u.to_string();
+        }
+    }
+    let hote = h.get(header::HOST).and_then(|v| v.to_str().ok()).map(str::trim).unwrap_or("");
+    let valide = !hote.is_empty() && hote.len() <= 255 && hote.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c));
+    let hote = if valide { hote } else { "localhost:9080" };
+    format!("{}://{hote}", if derriere_https(h) { "https" } else { "http" })
 }
 
 /// Connexion arrivée en HTTPS par un reverse proxy (Caddy, Nginx Proxy Manager…) : cookie `Secure`.
@@ -1293,6 +1314,49 @@ mod tests_etape2 {
         let req = Request::post("/connexion").header("content-type", "application/x-www-form-urlencoded").header("x-forwarded-proto", "https").body(Body::from(corps)).unwrap();
         let (_, h, _) = envoie(&r, req).await;
         assert!(h.get(header::SET_COOKIE).unwrap().to_str().unwrap().contains("; Secure"));
+    }
+
+    #[tokio::test]
+    async fn sessions_fermees_et_adresse_publique() {
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        db.role = Some(Role::Admin);
+        db.cree_utilisateur("assistante", "", "Gestion#2026", Role::Gestion).unwrap();
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let session = |l: &str, m: &str| {
+            Request::post("/connexion").header("content-type", "application/x-www-form-urlencoded").body(Body::from(format!("login={l}&mdp={}", m.replace('#', "%23")))).unwrap()
+        };
+        let ck = |h: &HeaderMap| h.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+        let get = |u: &str, c: &str| Request::get(u).header("cookie", c).body(Body::empty()).unwrap();
+        let admin = ck(&envoie(&r, session(crate::demo::LOGIN, crate::demo::MDP)).await.1);
+        let poste1 = ck(&envoie(&r, session("assistante", "Gestion#2026")).await.1);
+        let poste2 = ck(&envoie(&r, session("assistante", "Gestion#2026")).await.1);
+        assert_eq!(envoie(&r, get("/", &poste1)).await.0, StatusCode::OK);
+
+        // changement de son propre mot de passe : l'autre poste est déconnecté, pas celui-ci
+        let req = Request::post("/mon-compte").header("cookie", &poste1).header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from("ancien=Gestion%232026&mdp=Nouveau%232027&mdp2=Nouveau%232027")).unwrap();
+        envoie(&r, req).await;
+        assert_eq!(envoie(&r, get("/", &poste1)).await.0, StatusCode::OK);
+        assert_eq!(envoie(&r, get("/", &poste2)).await.0, StatusCode::SEE_OTHER);
+
+        // mot de passe provisoire donné par l'administrateur : toutes les sessions du compte sont fermées
+        let id = etat.db(None, |db| db.utilisateurs().unwrap().into_iter().find(|u| u.login == "assistante").unwrap().id);
+        let req = Request::post(format!("/comptes/{id}/mot-de-passe")).header("cookie", &admin).body(Body::empty()).unwrap();
+        envoie(&r, req).await;
+        assert_eq!(envoie(&r, get("/", &poste1)).await.0, StatusCode::SEE_OTHER);
+        assert_eq!(envoie(&r, get("/", &admin)).await.0, StatusCode::OK);
+
+        // liens donnés à l'extérieur : en-tête Host vérifié, https derrière un proxy
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_static("compta.sm.at"));
+        assert_eq!(adresse_publique(&h), "http://compta.sm.at");
+        h.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        assert_eq!(adresse_publique(&h), "https://compta.sm.at");
+        h.insert(header::HOST, HeaderValue::from_static("piege.org/x?y=\"\"><a"));
+        assert_eq!(adresse_publique(&h), "https://localhost:9080");
     }
 
 }

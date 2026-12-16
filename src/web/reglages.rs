@@ -1019,6 +1019,10 @@ pub async fn nouveau_mdp(State(etat): State<App>, c: Connecte, Path(id): Path<i6
         db.change_mdp(id, None, &mdp)?;
         Ok(format!("Nouveau mot de passe provisoire de « {login} » : {mdp} — à lui communiquer ; il pourra le changer dans « Mon compte »."))
     });
+    if r.is_ok() {
+        // l'ancien mot de passe ne doit plus donner accès : sessions ouvertes de ce compte fermées
+        etat.ferme_sessions_de(id, (id == c.user.id).then_some(c.token.as_str()));
+    }
     resultat(&etat, &c, r, "/comptes")
 }
 

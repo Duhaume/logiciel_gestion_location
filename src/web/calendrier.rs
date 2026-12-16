@@ -33,8 +33,7 @@ fn decale(m: NaiveDate, n: i32) -> NaiveDate {
 
 /// Adresse du flux d'abonnement (d'après l'adresse utilisée par le navigateur).
 fn lien_abonnement(entetes: &HeaderMap, jeton: &str) -> String {
-    let hote = entetes.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("localhost:9080");
-    format!("http://{hote}/calendrier.ics?jeton={jeton}")
+    format!("{}/calendrier.ics?jeton={jeton}", super::adresse_publique(entetes))
 }
 
 pub async fn ecran(State(etat): State<App>, c: Connecte, entetes: HeaderMap, Query(v): Query<Vue>) -> Response {
@@ -322,8 +321,8 @@ pub async fn ics(State(etat): State<App>, entetes: HeaderMap, Query(q): Query<Je
         Ok(d) => d,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     };
-    let hote = entetes.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("").to_string();
+    let base = super::adresse_publique(&entetes);
     let nom = format!("Locations — {}", d.etablissement());
-    let corps = cal::ics(&d, &nom, |id| if hote.is_empty() { String::new() } else { format!("http://{hote}/devis/{id}") });
+    let corps = cal::ics(&d, &nom, |id| format!("{base}/devis/{id}"));
     ([(header::CONTENT_TYPE, "text/calendar; charset=utf-8"), (header::CONTENT_DISPOSITION, "inline; filename=\"locations.ics\""), (header::CACHE_CONTROL, "no-store")], corps).into_response()
 }

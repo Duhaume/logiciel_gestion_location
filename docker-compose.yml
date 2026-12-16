@@ -19,4 +19,7 @@ services:
       - ${HISTORIQUE:-./historique}:/historique:ro
       # dossier contenant « Logiciel 24-26.xlsm » pour l'import
       - ${DOSSIER_EXCEL:-./import}:/import:ro
+    environment:
+      # adresse publique (liens du calendrier .ics), ex. https://compta.exemple.at — voir .env.exemple
+      GESTION_LOCATION_URL: ${URL_PUBLIQUE:-}
     restart: unless-stopped

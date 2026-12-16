@@ -156,7 +156,9 @@ pub async fn change_mdp(State(etat): State<App>, c: Connecte, Form(f): Form<Form
     };
     match r {
         Ok(()) => {
-            etat.flash(&c.token, "Mot de passe changé.", false);
+            // ses autres sessions (autre ordinateur, téléphone…) sont fermées ; celle-ci reste ouverte
+            etat.ferme_sessions_de(c.user.id, Some(&c.token));
+            etat.flash(&c.token, "Mot de passe changé. Vos autres sessions ont été fermées.", false);
             Redirect::to("/mon-compte").into_response()
         }
         Err(e) => ecran_compte(&etat, &c, Some(&e)).into_response(),
