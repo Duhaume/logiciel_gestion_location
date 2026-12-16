@@ -80,7 +80,7 @@ pub async fn ecran_connexion(State(etat): State<App>, Query(q): Query<Motif>) ->
     ecran(&etat, &FormConnexion::default(), msg)
 }
 
-pub async fn valide(State(etat): State<App>, Form(f): Form<FormConnexion>) -> Response {
+pub async fn valide(State(etat): State<App>, headers: HeaderMap, Form(f): Form<FormConnexion>) -> Response {
     let r = etat.db(None, |db| {
         if db.nb_utilisateurs() == 0 {
             if f.mdp != f.mdp2 {
@@ -94,7 +94,8 @@ pub async fn valide(State(etat): State<App>, Form(f): Form<FormConnexion>) -> Re
     match r {
         Ok(u) => {
             let token = etat.ouvre_session(u);
-            let c = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict");
+            let secure = if super::derriere_https(&headers) { "; Secure" } else { "" };
+            let c = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict{secure}");
             ([(header::SET_COOKIE, c)], Redirect::to("/")).into_response()
         }
         Err(e) => {

@@ -85,7 +85,7 @@ pub async fn liste(State(etat): State<App>, c: Connecte, Query(q): Query<Filtre>
                                 (super::bouton_voir(&format!("/factures/{}/pdf", f.id), &format!("Facture {}", f.numero), "petit"))
                                 a.bouton.petit href={ "/factures/" (f.id) "/pdf" } title="Télécharger le PDF (refait si le Word a été modifié)" { "PDF" }
                                 a.bouton.petit href={ "/factures/" (f.id) "/word" } title="Télécharger le Word pour le modifier" { "Word" }
-                                @if ecrire && f.statut != "annulee" {
+                                @if c.peut_envoyer_word() && f.statut != "annulee" {
                                     details.envoi {
                                         summary.bouton.petit title="Renvoyer le Word modifié" { "↑" }
                                         form method="post" action={ "/factures/" (f.id) "/word" } enctype="multipart/form-data" {
@@ -115,7 +115,7 @@ pub async fn liste(State(etat): State<App>, c: Connecte, Query(q): Query<Filtre>
                 @for (cle, libelle) in [("modele_facture_acompte", "Facture d'acompte"), ("modele_facture", "Facture de solde / totale")] {
                     div.ligne-modele {
                         span { strong { (libelle) " : " } (modele_nom(cle).unwrap_or_else(|| "aucun".into())) }
-                        @if ecrire {
+                        @if c.peut_envoyer_word() {
                             form method="post" action={ "/modeles/" (cle) } enctype="multipart/form-data" {
                                 input type="hidden" name="retour" value="/factures";
                                 input type="file" name="fichier" accept=".docx,.doc" required;
@@ -273,8 +273,8 @@ pub async fn word(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> 
 /// Remplace le Word d'une facture par la version modifiée envoyée ; le PDF sera refait à la prochaine ouverture.
 pub async fn remplace_word(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, m: Multipart) -> Response {
     let r = async {
-        if !c.peut_ecrire() {
-            return Err("Votre compte est en consultation seule : modification impossible.".to_string());
+        if !c.peut_envoyer_word() {
+            return Err("Envoi de fichiers Word réservé aux administrateurs.".to_string());
         }
         let (_, f) = lit_envoi(m).await?;
         let (_, octets) = f.ok_or("Choisissez le fichier Word modifié.")?;

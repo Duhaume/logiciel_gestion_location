@@ -574,7 +574,7 @@ fn fiche_html(d: &Donnees, c: &Connecte, x: &mut Devis, erreur: Option<&str>, te
                                     @if c.peut_ecrire() {
                                         " " label.bouton.petit title="Déposer la convention signée (PDF, scan) : rangée dans le dossier du devis avec « -S » à la fin du nom" {
                                             "↑ Déposer la signée"
-                                            input type="file" name="fichier" form={ "depot-" (k.id) } accept=".pdf,.jpg,.jpeg,.png,.docx" hidden onchange="this.form.submit()";
+                                            input type="file" name="fichier" form={ "depot-" (k.id) } accept=(super::contrats::accept_signe(&c)) hidden onchange="this.form.submit()";
                                         }
                                     }
                                 }

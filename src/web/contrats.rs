@@ -88,10 +88,12 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                             @if p.modele.is_empty() { "aucun modèle choisi" }
                             @else { (std::path::Path::new(&p.modele).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()) }
                         }
+                        @if c.peut_envoyer_word() {
                         form method="post" action="/modeles/modele_contrat" enctype="multipart/form-data" {
                             input type="hidden" name="retour" value={ "/contrats?format=word&devis=" (x.id) };
                             input type="file" name="fichier" accept=".docx,.doc" required;
                             button.petit type="submit" { "Envoyer un autre modèle" }
+                        }
                         }
                     }
                     }
@@ -151,7 +153,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                                 @if !seul_pdf {
                                 a.bouton.petit href={ "/contrats/" (k.id) "/word" } title="Télécharger le Word pour le modifier" { "Word" }
                                 }
-                                @if ecrire && !seul_pdf {
+                                @if c.peut_envoyer_word() && !seul_pdf {
                                     details.envoi {
                                         summary.bouton.petit title="Renvoyer le Word modifié" { "↑" }
                                         form method="post" action={ "/contrats/" (k.id) "/word" } enctype="multipart/form-data" {
@@ -167,7 +169,7 @@ pub async fn ecran(State(etat): State<App>, c: Connecte, Query(q): Query<Choix>)
                                     details.envoi {
                                         summary.bouton.petit title="Déposer la convention signée (scan ou PDF signé)" { "↑ Signée" }
                                         form method="post" action={ "/contrats/" (k.id) "/signe" } enctype="multipart/form-data" {
-                                            input type="file" name="fichier" accept=".pdf,.jpg,.jpeg,.png,.docx" required;
+                                            input type="file" name="fichier" accept=(accept_signe(&c)) required;
                                             button.principal.petit type="submit" { "Déposer la version signée" }
                                         }
                                     }
@@ -290,8 +292,8 @@ pub async fn word(State(etat): State<App>, c: Connecte, Path(id): Path<i64>) -> 
 
 pub async fn remplace_word(State(etat): State<App>, c: Connecte, Path(id): Path<i64>, m: Multipart) -> Response {
     let r = async {
-        if !c.peut_ecrire() {
-            return Err("Votre compte est en consultation seule : modification impossible.".to_string());
+        if !c.peut_envoyer_word() {
+            return Err("Envoi de fichiers Word réservé aux administrateurs.".to_string());
         }
         let (_, f) = lit_envoi(m).await?;
         let (_, octets) = f.ok_or("Choisissez le fichier Word modifié.")?;
@@ -309,6 +311,11 @@ pub async fn remplace_word(State(etat): State<App>, c: Connecte, Path(id): Path<
         Err(e) => etat.flash(&c.token, e, true),
     }
     Redirect::to("/contrats").into_response()
+}
+
+/// Formats proposés pour déposer une convention signée (Word : administrateurs seulement).
+pub fn accept_signe(c: &Connecte) -> &'static str {
+    if c.peut_envoyer_word() { ".pdf,.jpg,.jpeg,.png,.docx" } else { ".pdf,.jpg,.jpeg,.png" }
 }
 
 /// Nom de la version signée : celui du fichier de base, suivi de « -S » (extension du fichier déposé).
@@ -333,6 +340,9 @@ pub async fn depose_signe(State(etat): State<App>, c: Connecte, Path(id): Path<i
         let ext = std::path::Path::new(&nom).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         if !["pdf", "jpg", "jpeg", "png", "docx"].contains(&ext.as_str()) {
             return Err("Formats acceptés : PDF, JPG, PNG ou Word (.docx).".into());
+        }
+        if ext == "docx" && !c.peut_envoyer_word() {
+            return Err("Déposez la version signée en PDF ou en image : l'envoi de fichiers Word est réservé aux administrateurs.".into());
         }
         etat.db(Some(c.role()), |db| {
             let d = Donnees::charge(db)?;
@@ -420,6 +430,9 @@ pub async fn envoie_modele(State(etat): State<App>, c: Connecte, Path(cle): Path
     let r = async {
         if !["modele_contrat", "modele_facture", "modele_facture_acompte"].contains(&cle.as_str()) {
             return Err("Modèle inconnu.".to_string());
+        }
+        if !c.peut_envoyer_word() {
+            return Err("Envoi de fichiers Word réservé aux administrateurs.".to_string());
         }
         let (champs, f) = lit_envoi(m).await?;
         if let Some(r) = champs.get("retour").filter(|r| r.starts_with('/') && !r.starts_with("//")) {

@@ -211,8 +211,59 @@ pub fn routes(etat: App) -> Router {
         .route("/comptes/{id}/supprimer", post(reglages::supprime_compte))
         .route("/annuler", get(annule_info).post(annule))
         .layer(axum::middleware::from_fn_with_state(etat.clone(), instantane_avant))
+        .layer(axum::middleware::from_fn(securite))
         .layer(axum::extract::DefaultBodyLimit::max(30 * 1024 * 1024))
         .with_state(etat)
+}
+
+// ------------------------------------------------------------------ sécurité HTTP
+
+/// Politique de contenu des pages : tout vient de l'application elle-même. Les scripts et styles
+/// écrits dans les pages (`<script>`, `onclick`, `style=`) restent permis.
+const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'";
+
+/// Une requête qui modifie quelque chose (POST…) doit venir d'une page de l'application elle-même :
+/// protège contre une page d'un autre site ou d'un autre service de la même machine / du même domaine.
+pub fn origine_ok(h: &HeaderMap) -> bool {
+    let texte = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::trim);
+    // navigateurs récents : le navigateur dit lui-même d'où vient la requête
+    if let Some(site) = texte("sec-fetch-site") {
+        return site == "same-origin" || site == "none";
+    }
+    // sinon : l'origine annoncée doit être l'adresse de l'application (derrière un reverse proxy : X-Forwarded-Host)
+    match texte("origin") {
+        Some(o) => {
+            let hote = o.split_once("://").map(|(_, r)| r).unwrap_or("");
+            !hote.is_empty() && [texte("host"), texte("x-forwarded-host")].into_iter().flatten().any(|h| h.eq_ignore_ascii_case(hote))
+        }
+        // pas d'information (outil en ligne de commande, très vieux navigateur) : pas un navigateur piégé
+        None => true,
+    }
+}
+
+async fn securite(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    use axum::http::Method;
+    if ![Method::GET, Method::HEAD, Method::OPTIONS].contains(req.method()) && !origine_ok(req.headers()) {
+        return (StatusCode::FORBIDDEN, "Requête refusée : elle ne vient pas d'une page de l'application.").into_response();
+    }
+    let mut r = next.run(req).await;
+    let h = r.headers_mut();
+    for (k, v) in [
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "SAMEORIGIN"),
+        ("referrer-policy", "same-origin"),
+        ("content-security-policy", CSP),
+    ] {
+        if !h.contains_key(k) {
+            h.insert(k, HeaderValue::from_static(v));
+        }
+    }
+    r
+}
+
+/// Connexion arrivée en HTTPS par un reverse proxy (Caddy, Nginx Proxy Manager…) : cookie `Secure`.
+pub fn derriere_https(h: &HeaderMap) -> bool {
+    h.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim().eq_ignore_ascii_case("https"))
 }
 
 // ------------------------------------------------------------------ session
@@ -236,6 +287,11 @@ impl Connecte {
     }
     pub fn peut_ecrire(&self) -> bool {
         self.user.role != Role::Lecture
+    }
+    /// Envoi de fichiers Word (.docx/.doc) : réservé aux administrateurs (fichiers zip analysés par
+    /// l'application et par LibreOffice : un fichier piégé pourrait saturer la mémoire du serveur).
+    pub fn peut_envoyer_word(&self) -> bool {
+        self.user.role == Role::Admin
     }
 }
 
@@ -878,8 +934,15 @@ pub fn fichier_mode(chemin: &std::path::Path, type_mime: &'static str, en_ligne:
                 .map(|b| if b.is_ascii_alphanumeric() || b".-_".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
                 .collect();
             let dispo = format!("{}; filename=\"{ascii}\"; filename*=UTF-8''{encode}", if en_ligne { "inline" } else { "attachment" });
+            // fichiers envoyés par les utilisateurs : aucun script ne s'y exécute (ex. SVG piégé).
+            // Pas pour les PDF : la visionneuse PDF des navigateurs ne s'affiche plus en bac à sable.
+            let csp = if type_mime == "application/pdf" { "frame-ancestors 'self'" } else { "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'" };
             (
-                [(header::CONTENT_TYPE, HeaderValue::from_static(type_mime)), (header::CONTENT_DISPOSITION, HeaderValue::from_str(&dispo).unwrap_or(HeaderValue::from_static("attachment")))],
+                [
+                    (header::CONTENT_TYPE, HeaderValue::from_static(type_mime)),
+                    (header::CONTENT_DISPOSITION, HeaderValue::from_str(&dispo).unwrap_or(HeaderValue::from_static("attachment"))),
+                    (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(csp)),
+                ],
                 octets,
             )
                 .into_response()
@@ -1178,6 +1241,60 @@ mod tests_etape2 {
         assert!(texte(&b).contains("Signé"));
         let _ = std::fs::remove_dir_all(dir);
     }
+    #[tokio::test]
+    async fn securite_http_et_envoi_word() {
+        let mut db = Db::memory().unwrap();
+        crate::demo::remplit(&mut db);
+        db.role = Some(Role::Admin);
+        db.cree_utilisateur("assistante", "", "Gestion#2026", Role::Gestion).unwrap();
+        db.set_param("modele_contrat", "").unwrap();
+        db.role = Some(Role::Lecture);
+        let etat = Etat::new(db);
+        let r = routes(etat.clone());
+        let req = Request::post("/connexion").header("content-type", "application/x-www-form-urlencoded").body(Body::from("login=assistante&mdp=Gestion%232026")).unwrap();
+        let (_, h, _) = envoie(&r, req).await;
+        let gestion = h.get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+
+        // en-têtes de sécurité sur les pages
+        let (st, h, _) = envoie(&r, Request::get("/").header("cookie", &gestion).body(Body::empty()).unwrap()).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(h.get("x-content-type-options").unwrap(), "nosniff");
+        assert_eq!(h.get("x-frame-options").unwrap(), "SAMEORIGIN");
+        assert!(h.get("content-security-policy").unwrap().to_str().unwrap().contains("frame-ancestors 'self'"));
+
+        // POST venant d'un autre site (ou d'un autre service du même domaine) : refusé
+        let piege = |entete: &str, valeur: &str| {
+            Request::post("/clients/nouveau-inexistant/supprimer").header("cookie", &gestion).header(entete, valeur).header("host", "location.exemple.at").body(Body::empty()).unwrap()
+        };
+        for (k, v) in [("sec-fetch-site", "cross-site"), ("sec-fetch-site", "same-site"), ("origin", "https://autre.exemple.at"), ("origin", "null")] {
+            let (st, _, _) = envoie(&r, piege(k, v)).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{k}: {v}");
+        }
+        // depuis l'application elle-même : accepté
+        for (k, v) in [("sec-fetch-site", "same-origin"), ("origin", "https://location.exemple.at")] {
+            let (st, _, _) = envoie(&r, piege(k, v)).await;
+            assert_ne!(st, StatusCode::FORBIDDEN, "{k}: {v}");
+        }
+        let mut h = HeaderMap::new();
+        h.insert("origin", HeaderValue::from_static("https://location.exemple.at"));
+        h.insert("host", HeaderValue::from_static("127.0.0.1:9080"));
+        assert!(!origine_ok(&h));
+        h.insert("x-forwarded-host", HeaderValue::from_static("location.exemple.at"));
+        assert!(origine_ok(&h), "derrière un reverse proxy");
+
+        // envoi de fichiers Word : administrateurs seulement
+        let (_, _, b) = envoie(&r, multipart("/modeles/modele_contrat", &gestion, &[], ("Convention.docx", &docx_minimal()))).await;
+        assert_eq!(etat.db(None, |db| db.param("modele_contrat")).unwrap_or_default(), "", "{}", texte(&b));
+        let (_, _, b) = envoie(&r, Request::get("/contrats").header("cookie", &gestion).body(Body::empty()).unwrap()).await;
+        assert!(!texte(&b).contains("action=\"/modeles/modele_contrat\""));
+
+        // cookie Secure derrière un reverse proxy HTTPS
+        let corps = "login=assistante&mdp=Gestion%232026";
+        let req = Request::post("/connexion").header("content-type", "application/x-www-form-urlencoded").header("x-forwarded-proto", "https").body(Body::from(corps)).unwrap();
+        let (_, h, _) = envoie(&r, req).await;
+        assert!(h.get(header::SET_COOKIE).unwrap().to_str().unwrap().contains("; Secure"));
+    }
+
 }
 
 #[cfg(test)]
