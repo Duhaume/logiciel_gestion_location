@@ -29,31 +29,31 @@ fn shared_strings(xml: &str) -> Vec<String> {
     loop {
         match r.read_event() {
             Ok(Event::Start(e)) => match e.name().as_ref() {
-                b"si" => {
+                "si" => {
                     in_si = true;
                     cur.clear();
                 }
-                b"t" => in_t = true,
-                b"rPh" => in_rph = true,
+                "t" => in_t = true,
+                "rPh" => in_rph = true,
                 _ => {}
             },
             Ok(Event::End(e)) => match e.name().as_ref() {
-                b"si" => {
+                "si" => {
                     in_si = false;
                     out.push(cur.clone());
                 }
-                b"t" => in_t = false,
-                b"rPh" => in_rph = false,
+                "t" => in_t = false,
+                "rPh" => in_rph = false,
                 _ => {}
             },
             Ok(Event::Empty(e)) => {
-                if e.name().as_ref() == b"si" {
+                if e.name().as_ref() == "si" {
                     out.push(String::new());
                 }
             }
-            Ok(Event::Text(t)) => {
+            Ok(ev @ (Event::Text(_) | Event::GeneralRef(_))) => {
                 if in_si && in_t && !in_rph {
-                    cur.push_str(&t.unescape().map(|c| c.to_string()).unwrap_or_default());
+                    cur.push_str(&crate::docx::texte_xml(&ev));
                 }
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -87,25 +87,25 @@ fn parse_sheet(xml: &str, ss: &[String]) -> Sheet {
     loop {
         match r.read_event() {
             Ok(Event::Start(e)) => match e.name().as_ref() {
-                b"c" => {
+                "c" => {
                     let mut rr = String::new();
                     typ.clear();
                     for a in e.attributes().flatten() {
                         match a.key.as_ref() {
-                            b"r" => rr = String::from_utf8_lossy(&a.value).to_string(),
-                            b"t" => typ = String::from_utf8_lossy(&a.value).to_string(),
+                            "r" => rr = a.value.to_string(),
+                            "t" => typ = a.value.to_string(),
                             _ => {}
                         }
                     }
                     cell = Some(col_index(&rr));
                     val.clear();
                 }
-                b"v" => in_v = true,
-                b"t" => in_is_t = true,
+                "v" => in_v = true,
+                "t" => in_is_t = true,
                 _ => {}
             },
             Ok(Event::End(e)) => match e.name().as_ref() {
-                b"c" => {
+                "c" => {
                     if let Some(k) = cell.take() {
                         let v = if typ == "s" {
                             val.trim().parse::<usize>().ok().and_then(|i| ss.get(i).cloned()).unwrap_or_default()
@@ -117,13 +117,13 @@ fn parse_sheet(xml: &str, ss: &[String]) -> Sheet {
                         }
                     }
                 }
-                b"v" => in_v = false,
-                b"t" => in_is_t = false,
+                "v" => in_v = false,
+                "t" => in_is_t = false,
                 _ => {}
             },
-            Ok(Event::Text(t)) => {
+            Ok(ev @ (Event::Text(_) | Event::GeneralRef(_))) => {
                 if cell.is_some() && (in_v || in_is_t) {
-                    val.push_str(&t.unescape().map(|c| c.to_string()).unwrap_or_default());
+                    val.push_str(&crate::docx::texte_xml(&ev));
                 }
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -141,13 +141,13 @@ fn sheet_paths(zip: &mut zip::ZipArchive<std::fs::File>) -> HashMap<String, Stri
     let mut r = Reader::from_str(&rels);
     loop {
         match r.read_event() {
-            Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.name().as_ref() == b"Relationship" => {
+            Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.name().as_ref() == "Relationship" => {
                 let mut id = String::new();
                 let mut t = String::new();
                 for a in e.attributes().flatten() {
                     match a.key.as_ref() {
-                        b"Id" => id = String::from_utf8_lossy(&a.value).to_string(),
-                        b"Target" => t = String::from_utf8_lossy(&a.value).to_string(),
+                        "Id" => id = a.value.to_string(),
+                        "Target" => t = a.value.to_string(),
                         _ => {}
                     }
                 }
@@ -163,13 +163,13 @@ fn sheet_paths(zip: &mut zip::ZipArchive<std::fs::File>) -> HashMap<String, Stri
     let mut r = Reader::from_str(&wb);
     loop {
         match r.read_event() {
-            Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.name().as_ref() == b"sheet" => {
+            Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.name().as_ref() == "sheet" => {
                 let mut name = String::new();
                 let mut rid = String::new();
                 for a in e.attributes().flatten() {
                     match a.key.as_ref() {
-                        b"name" => name = a.unescape_value().map(|c| c.to_string()).unwrap_or_default(),
-                        b"r:id" => rid = String::from_utf8_lossy(&a.value).to_string(),
+                        "name" => name = a.normalized_value(quick_xml::XmlVersion::Implicit1_0).map(|c| c.to_string()).unwrap_or_default(),
+                        "r:id" => rid = a.value.to_string(),
                         _ => {}
                     }
                 }
@@ -508,6 +508,12 @@ mod tests {
         let (j, r) = decode_dates("45467454684546945470454714547210000454654546610000");
         assert_eq!(j.len(), 6);
         assert_eq!(r.len(), 2);
+    }
+
+    #[test]
+    fn entites_xml() {
+        let xml = r#"<sst><si><t>Dupont &amp; Fils</t></si><si><t>Th&#233;&#xE2;tre &lt;b&gt;</t><rPh><t>x</t></rPh></si><si/></sst>"#;
+        assert_eq!(shared_strings(xml), vec!["Dupont & Fils".to_string(), "Théâtre <b>".to_string(), String::new()]);
     }
 }
 

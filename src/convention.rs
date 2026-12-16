@@ -329,10 +329,9 @@ fn depuis_xml(xml: &str) -> Result<String, String> {
     loop {
         match r.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
-                let nom = e.local_name();
-                let nom = std::str::from_utf8(nom.as_ref()).unwrap_or("").to_string();
+                let nom = e.local_name().as_ref().to_string();
                 let attr = |k: &str| {
-                    e.attributes().flatten().find(|a| std::str::from_utf8(a.key.local_name().as_ref()).unwrap_or("") == k).map(|a| String::from_utf8_lossy(&a.value).to_string())
+                    e.attributes().flatten().find(|a| a.key.local_name().as_ref() == k).map(|a| a.value.to_string())
                 };
                 match nom.as_str() {
                     "tbl" => {
@@ -382,8 +381,8 @@ fn depuis_xml(xml: &str) -> Result<String, String> {
                     _ => {}
                 }
             }
-            Ok(Event::Text(t)) => {
-                let s = t.unescape().map(|c| c.to_string()).unwrap_or_default();
+            Ok(ev @ (Event::Text(_) | Event::GeneralRef(_))) => {
+                let s = crate::docx::texte_xml(&ev);
                 if dans_t {
                     texte.push_str(&s);
                 } else if dans_instr {
@@ -391,7 +390,7 @@ fn depuis_xml(xml: &str) -> Result<String, String> {
                 }
             }
             Ok(Event::End(e)) => {
-                let nom = std::str::from_utf8(e.local_name().as_ref()).unwrap_or("").to_string();
+                let nom = e.local_name().as_ref().to_string();
                 match nom.as_str() {
                     "t" => dans_t = false,
                     "instrText" => {

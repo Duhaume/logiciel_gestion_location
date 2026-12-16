@@ -16,10 +16,10 @@ serde_html_form = "0.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
 maud = { version = "0.27", features = ["axum"] }
 serde = { version = "1", features = ["derive"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
-quick-xml = "0.37"
+rusqlite = { version = "0.44", features = ["bundled"] }
+quick-xml = "0.42"
 printpdf = { version = "0.7", features = ["font_subsetting", "embedded_images"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 chrono = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 argon2 = "0.5"

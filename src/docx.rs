@@ -30,6 +30,20 @@ pub fn norm(s: &str) -> String {
 pub fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
+/// Texte d'un événement quick-xml : le texte lui-même, ou l'entité (`&amp;`, `&#233;`…) résolue —
+/// depuis quick-xml 0.38 les entités arrivent dans des événements séparés.
+pub fn texte_xml(ev: &quick_xml::events::Event) -> String {
+    use quick_xml::events::Event;
+    match ev {
+        Event::Text(t) => t.xml10_content().to_string(),
+        Event::GeneralRef(r) => match r.resolve_char_ref() {
+            Ok(Some(c)) => c.to_string(),
+            _ => quick_xml::escape::resolve_predefined_entity(&r.xml10_content()).map(str::to_string).unwrap_or_default(),
+        },
+        _ => String::new(),
+    }
+}
+
 fn xml_unescape(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
@@ -47,7 +61,7 @@ pub fn champs_du_modele(path: &Path) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = vec![];
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
-        let name = f.name().to_string();
+        let name = f.name().map_err(|e| e.to_string())?.to_string();
         if !is_text_part(&name) {
             continue;
         }
@@ -470,7 +484,7 @@ pub fn genere(modele: &Path, sortie: &Path, valeurs: &BTreeMap<String, String>) 
     let mut rapport = Rapport::default();
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
-        let name = f.name().to_string();
+        let name = f.name().map_err(|e| e.to_string())?.to_string();
         if is_text_part(&name) {
             let mut s = String::new();
             f.read_to_string(&mut s).map_err(|e| e.to_string())?;
